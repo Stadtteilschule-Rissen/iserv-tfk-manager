@@ -21,10 +21,39 @@ function devices_pairing_dir(): string
     return tfk_state_dir() . '/pairing';
 }
 
+function devices_locks_dir(): string
+{
+    return tfk_state_dir() . '/device-locks';
+}
+
 function devices_ensure_dir(string $dir): void
 {
     tfk_ensure_dir(tfk_state_dir(), 0700);
     tfk_ensure_dir($dir, 0700);
+}
+
+/** Serialize all mutations of one device record with an exclusive flock on a lock file. */
+function devices_with_lock(string $id, callable $fn): mixed
+{
+    if (!preg_match('/^[a-f0-9]{24}$/', $id)) {
+        throw new InvalidArgumentException('Ungültige Geräte-ID.');
+    }
+    $dir = devices_locks_dir();
+    devices_ensure_dir($dir);
+    $lockPath = $dir . '/' . $id . '.lock';
+    $fh = @fopen($lockPath, 'c');
+    if ($fh === false) {
+        throw new RuntimeException('Gerätesperre konnte nicht geöffnet werden.');
+    }
+    try {
+        if (!flock($fh, LOCK_EX)) {
+            throw new RuntimeException('Gerätesperre konnte nicht gesetzt werden.');
+        }
+        return $fn();
+    } finally {
+        @flock($fh, LOCK_UN);
+        @fclose($fh);
+    }
 }
 
 function devices_write_json(string $path, array $data): void
@@ -74,6 +103,10 @@ function devices_iso(int $ts): string
 
 function devices_sanitize_name(string $name): string
 {
+    if (preg_match('//u', $name) !== 1) {
+        // Query-string names can contain invalid UTF-8; keep printable ASCII bytes only.
+        $name = preg_replace('/[^\x20-\x7E]/', '', $name) ?? '';
+    }
     $name = trim(str_replace(["\r", "\n", "\t"], ' ', $name));
     $clean = preg_replace('/[\x00-\x1F\x7F]/u', '', $name);
     if ($clean === null) {
@@ -164,9 +197,22 @@ function devices_cleanup_expired(?int $now = null): void
         return;
     }
     foreach (glob($dir . '/*.json') ?: [] as $file) {
-        $rec = devices_read_json($file);
-        if ($rec === null || (int)($rec['refresh_expires_at'] ?? 0) <= $now) {
-            @unlink($file);
+        $id = basename($file, '.json');
+        if (!preg_match('/^[a-f0-9]{24}$/', $id)) {
+            continue;
+        }
+        try {
+            devices_with_lock($id, static function () use ($file, $now): void {
+                if (!is_file($file)) {
+                    return;
+                }
+                $rec = devices_read_json($file);
+                if ($rec === null || (int)($rec['refresh_expires_at'] ?? 0) <= $now) {
+                    @unlink($file);
+                }
+            });
+        } catch (Throwable $e) {
+            // A failing cleanup must not break callers.
         }
     }
 }
@@ -340,32 +386,53 @@ function devices_find_by_token(string $token, string $kind = 'access', ?int $now
 function devices_refresh(string $refreshToken, ?int $now = null): array
 {
     $now ??= time();
+    $invalid = ['ok' => false, 'code' => 'refresh_invalid', 'error' => 'Anmeldung ist abgelaufen. Bitte Gerät neu koppeln.'];
     $found = devices_find_by_token($refreshToken, 'refresh', $now);
     if (!$found['ok']) {
-        return ['ok' => false, 'code' => 'refresh_invalid', 'error' => 'Anmeldung ist abgelaufen. Bitte Gerät neu koppeln.'];
+        return $invalid;
     }
-    $rec = $found['record'];
-    $path = devices_record_path((string)($rec['id'] ?? ''));
-    if ($path === null || !is_file($path)) {
-        return ['ok' => false, 'code' => 'refresh_invalid', 'error' => 'Anmeldung ist abgelaufen. Bitte Gerät neu koppeln.'];
+    $id = (string)($found['record']['id'] ?? '');
+    if (!preg_match('/^[a-f0-9]{24}$/', $id)) {
+        return $invalid;
     }
-    $access = tfk_b64url(random_bytes(32));
-    $refresh = tfk_b64url(random_bytes(32));
-    $rec['access_hash'] = hash('sha256', $access);
-    $rec['refresh_hash'] = hash('sha256', $refresh);
-    $rec['access_expires_at'] = $now + DEVICES_ACCESS_TTL;
-    $rec['refresh_expires_at'] = $now + DEVICES_REFRESH_TTL;
-    devices_write_json($path, $rec);
-    return [
-        'ok' => true,
-        'token_type' => 'Bearer',
-        'access_token' => $access,
-        'refresh_token' => $refresh,
-        'expires_in' => DEVICES_ACCESS_TTL,
-        'access_expires_at' => devices_iso($rec['access_expires_at']),
-        'refresh_expires_at' => devices_iso($rec['refresh_expires_at']),
-        'device' => devices_public_info($rec),
-    ];
+    $tokenHash = hash('sha256', $refreshToken);
+    try {
+        return devices_with_lock($id, static function () use ($id, $tokenHash, $now, $invalid): array {
+            $path = devices_record_path($id);
+            if ($path === null || !is_file($path)) {
+                return $invalid;
+            }
+            $rec = devices_read_json($path);
+            // Re-check under the lock: another refresh or a revoke may have won the race.
+            if (
+                $rec === null
+                || !isset($rec['refresh_hash'], $rec['refresh_expires_at'])
+                || !hash_equals((string)$rec['refresh_hash'], $tokenHash)
+                || (int)$rec['refresh_expires_at'] <= $now
+            ) {
+                return $invalid;
+            }
+            $access = tfk_b64url(random_bytes(32));
+            $refresh = tfk_b64url(random_bytes(32));
+            $rec['access_hash'] = hash('sha256', $access);
+            $rec['refresh_hash'] = hash('sha256', $refresh);
+            $rec['access_expires_at'] = $now + DEVICES_ACCESS_TTL;
+            $rec['refresh_expires_at'] = $now + DEVICES_REFRESH_TTL;
+            devices_write_json($path, $rec);
+            return [
+                'ok' => true,
+                'token_type' => 'Bearer',
+                'access_token' => $access,
+                'refresh_token' => $refresh,
+                'expires_in' => DEVICES_ACCESS_TTL,
+                'access_expires_at' => devices_iso($rec['access_expires_at']),
+                'refresh_expires_at' => devices_iso($rec['refresh_expires_at']),
+                'device' => devices_public_info($rec),
+            ];
+        });
+    } catch (Throwable $e) {
+        return $invalid;
+    }
 }
 
 function devices_iserv_user_allowed(array $cfg, string $username): ?int
@@ -425,39 +492,78 @@ function devices_authenticate(string $token, array $cfg, ?int $now = null, ?call
     if ($allowedUid === null || $allowedUid !== (int)($rec['iserv_uid'] ?? 0)) {
         return ['ok' => false, 'http' => 403, 'code' => 'forbidden', 'error' => 'Kein Zugriff auf TFK Manager.'];
     }
-    return ['ok' => true, 'record' => devices_touch($rec, $now)];
+    $touched = devices_touch($rec, $now);
+    if ($touched === null) {
+        // The record was removed or its tokens rotated while we waited for the access check.
+        return ['ok' => false, 'http' => 401, 'code' => 'token_invalid', 'error' => 'Zugriffstoken ist ungültig.'];
+    }
+    return ['ok' => true, 'record' => $touched];
 }
 
-/** Update last_seen_at at most once per minute. */
-function devices_touch(array $rec, ?int $now = null): array
+/**
+ * Update last_seen_at under the device lock, only if the record still exists and its
+ * access token hash matches $rec (so a stale request can never roll back a token rotation).
+ * Returns the fresh record, or null if the record is gone or rotated.
+ */
+function devices_touch(array $rec, ?int $now = null): ?array
 {
     $now ??= time();
-    $last = $rec['last_seen_at'] ?? null;
-    if ($last !== null && (int)$last > $now - 55) {
-        return $rec;
+    $id = (string)($rec['id'] ?? '');
+    if (!preg_match('/^[a-f0-9]{24}$/', $id)) {
+        return null;
     }
-    $path = devices_record_path((string)($rec['id'] ?? ''));
-    if ($path === null || !is_file($path)) {
-        return $rec;
+    $incomingHash = (string)($rec['access_hash'] ?? '');
+    if ($incomingHash === '') {
+        return null;
     }
-    $rec['last_seen_at'] = $now;
-    devices_write_json($path, $rec);
-    return $rec;
+    try {
+        return devices_with_lock($id, static function () use ($id, $incomingHash, $now): ?array {
+            $path = devices_record_path($id);
+            if ($path === null || !is_file($path)) {
+                return null;
+            }
+            $fresh = devices_read_json($path);
+            if ($fresh === null || !isset($fresh['access_hash']) || !hash_equals((string)$fresh['access_hash'], $incomingHash)) {
+                return null;
+            }
+            $last = $fresh['last_seen_at'] ?? null;
+            if ($last !== null && (int)$last > $now - 55) {
+                return $fresh;
+            }
+            $fresh['last_seen_at'] = $now;
+            devices_write_json($path, $fresh);
+            return $fresh;
+        });
+    } catch (Throwable $e) {
+        return null;
+    }
 }
 
 /** Revoke a device owned by $uid (or pass the device's own uid for self-revocation). */
 function devices_revoke(string $id, int $uid): bool
 {
-    $path = devices_record_path($id);
-    if ($path === null || !is_file($path)) {
+    if (!preg_match('/^[a-f0-9]{24}$/', $id)) {
         return false;
     }
-    $rec = devices_read_json($path);
-    if ($rec === null || (int)($rec['iserv_uid'] ?? 0) !== $uid) {
+    try {
+        return devices_with_lock($id, static function () use ($id, $uid): bool {
+            $path = devices_record_path($id);
+            if ($path === null || !is_file($path)) {
+                return false;
+            }
+            $rec = devices_read_json($path);
+            if ($rec === null || (int)($rec['iserv_uid'] ?? 0) !== $uid) {
+                return false;
+            }
+            if (!@unlink($path)) {
+                return false;
+            }
+            clearstatcache(true, $path);
+            return !is_file($path);
+        });
+    } catch (Throwable $e) {
         return false;
     }
-    @unlink($path);
-    return true;
 }
 
 /** Active paired devices of one IServ user, newest first. */
@@ -470,19 +576,31 @@ function devices_list_for_user(int $uid, ?int $now = null): array
     }
     $records = [];
     foreach (glob($dir . '/*.json') ?: [] as $file) {
-        $rec = devices_read_json($file);
-        if ($rec === null) {
-            @unlink($file);
+        $id = basename($file, '.json');
+        if (!preg_match('/^[a-f0-9]{24}$/', $id)) {
             continue;
         }
-        if ((int)($rec['refresh_expires_at'] ?? 0) <= $now) {
-            @unlink($file);
+        try {
+            $rec = devices_with_lock($id, static function () use ($file, $uid, $now): ?array {
+                if (!is_file($file)) {
+                    return null;
+                }
+                $rec = devices_read_json($file);
+                if ($rec === null || (int)($rec['refresh_expires_at'] ?? 0) <= $now) {
+                    @unlink($file);
+                    return null;
+                }
+                if ((int)($rec['iserv_uid'] ?? 0) !== $uid) {
+                    return null;
+                }
+                return $rec;
+            });
+        } catch (Throwable $e) {
             continue;
         }
-        if ((int)($rec['iserv_uid'] ?? 0) !== $uid) {
-            continue;
+        if (is_array($rec)) {
+            $records[] = $rec;
         }
-        $records[] = $rec;
     }
     usort($records, static function (array $a, array $b): int {
         return [(int)($b['created_at'] ?? 0), (string)($b['id'] ?? '')] <=> [(int)($a['created_at'] ?? 0), (string)($a['id'] ?? '')];

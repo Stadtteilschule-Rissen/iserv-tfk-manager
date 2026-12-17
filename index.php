@@ -43,7 +43,7 @@ if ($rel === '/remote-api' || str_starts_with($rel, '/remote-api/')) {
 }
 
 $frameAncestors = $iserv !== '' ? $iserv : "'self'";
-header("Content-Security-Policy: frame-ancestors {$frameAncestors}; default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'");
+header("Content-Security-Policy: frame-ancestors {$frameAncestors}; default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self' tfkmanager:");
 header('Referrer-Policy: no-referrer');
 header('X-Content-Type-Options: nosniff');
 header('Cache-Control: no-store');

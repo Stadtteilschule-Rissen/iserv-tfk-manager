@@ -271,17 +271,34 @@ and stores them in the session. Response:
 - Writes are sent at most once: a rejected write is reported and the batch continues; an
   uncertain write stops the batch (remaining operations are skipped, not sent).
 
+Prepared choices and running queues are stored persistently under the state directory
+(`batches/`, scoped per browser session or remote device id, 24 h TTL), so PHP session cleanup
+cannot lose partial progress or its history. Preparing a new batch finalizes the history of a
+previously started partial queue (`Abgebrochen vor Vorgang X von Y (neuer Stapel vorbereitet).`);
+an expired partial queue is finalized with `Abgebrochen vor Vorgang X von Y (Stapel abgelaufen).`
+when its scope is next read.
+
 `POST api/batch/run` body `{"max_steps": 10, "time_budget_ms": 12000}` (both optional):
 
 - Runs queued live-batch steps with the same per-step logic as `batch/next` in chunks. `max_steps`
   defaults to 10 and is clamped to 1..50; `time_budget_ms` defaults to 12000 and is clamped to
   2000..30000 (values are read as integers). Each call runs at least one step while a queue is
   active and checks the time budget after each step, so a call may exceed the budget by one write.
-- Response: `{ok:true, done:bool, lines:[...], total:N, progress:{done_steps:N, total:N}}`.
-  `lines` contains the German report lines of the executed steps (same formats as `batch/next`;
-  e.g. `{"ok":true,"done":false,"lines":["OK · ..."],"total":3,"progress":{"done_steps":1,"total":3}}`).
-  `progress.done_steps` is the current cursor, or `total` when `done` is true. Stop looping when
-  `done:true`; a finished/halted batch records its one history entry and clears the queue.
+- Response: `{ok:true, done, halted, uncertain, needs_login, username, reason, error, lines:[...],
+  total:N, processed:N, counts:{ok,rejected,skipped,uncertain}, progress:{done_steps:N,total:N}}`.
+  `lines` contains the German report lines of the executed steps (same formats as `batch/next`).
+  `processed` and `counts` describe this call only (an OPNsense login/transport abort counts as
+  `skipped`; a pre-step revocation/disable abort leaves them unchanged). `halted:true` means the
+  queue stopped early: `reason` is `uncertain`, `needs_login`, `transport`, `device_revoked`,
+  `remote_disabled` or `access_check_failed`, with `error` as a German summary;
+  `uncertain:true` / `needs_login:true` mirror the safety-critical cases and `username` carries
+  the remembered OPNsense username when login is needed. On normal completion (including batches
+  with rejected rows) `halted`, `uncertain`, `needs_login` are `false`, `reason`/`error` are
+  `null`, and `counts.rejected` reports rejected rows.
+- Always stop looping when `done:true`; if `halted:true` show `error` and refresh/verify rather
+  than treating the batch as fully successful. A finished/halted batch records its one history
+  entry and clears the queue. `progress.done_steps` is the current cursor, or `total` when `done`
+  is true (also on a halt, where `processed`/`counts` give the actual per-call numbers).
 - No active queue → `{ok:false, error:"Kein Stapel aktiv."}`.
 - This chunk loop is the contract used by the remote API (see `docs/REMOTE_API.md`); the web
   frontend keeps using `batch/next` (one write per request).

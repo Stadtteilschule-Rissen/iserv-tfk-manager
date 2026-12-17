@@ -25,6 +25,21 @@ function tfk_config(): array
     return $cfg = $loaded;
 }
 
+/** Re-read the generated config file during a long-running request (e.g. remote batch chunks). */
+function tfk_config_reload(): ?array
+{
+    $file = getenv('TFK_CONFIG');
+    if ($file === false || $file === '' || !is_file($file)) {
+        return null;
+    }
+    clearstatcache(true, $file);
+    if (function_exists('opcache_invalidate')) {
+        @opcache_invalidate($file, true);
+    }
+    $loaded = @require $file;
+    return is_array($loaded) ? $loaded : null;
+}
+
 /** Normalised VLAN list: each ['label' => string, 'iface' => string, 'aliases' => list<string>]. */
 function tfk_vlans(array $cfg): array
 {

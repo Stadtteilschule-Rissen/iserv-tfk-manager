@@ -207,20 +207,179 @@ function api_draft_from_body(array $body, array $vlans): array
     ];
 }
 
-/** Execute one queued live-batch operation (shared by batch/next and remote batch/run). */
+const API_BATCH_TTL = 86400;
+
+function api_batch_store_path(string $scope): string
+{
+    return tfk_state_dir() . '/batches/' . hash('sha256', $scope) . '.json';
+}
+
+function api_batch_store_read(string $scope, ?int $now = null): array
+{
+    $now ??= time();
+    $file = api_batch_store_path($scope);
+    $empty = ['prepared' => null, 'exec' => null, 'updated_at' => 0];
+    if (!is_file($file)) {
+        return $empty;
+    }
+    $raw = @file_get_contents($file);
+    $data = $raw === false ? null : json_decode($raw, true);
+    if (!is_array($data) || !isset($data['updated_at']) || (int)$data['updated_at'] < $now - API_BATCH_TTL) {
+        if (is_array($data) && isset($data['exec']) && is_array($data['exec'])) {
+            $old = $data['exec'];
+            $oldLog = (isset($old['log']) && is_array($old['log'])) ? $old['log'] : [];
+            if ($oldLog !== []) {
+                $oldTotal = (int)($old['total'] ?? 0);
+                $oldPos = min((int)($old['cursor'] ?? 0) + 1, max(1, $oldTotal));
+                $oldLog[] = 'Abgebrochen vor Vorgang ' . $oldPos . ' von ' . $oldTotal . ' (Stapel abgelaufen).';
+                api_record_history($oldLog);
+            }
+        }
+        @unlink($file);
+        return $empty;
+    }
+    return [
+        'prepared' => (isset($data['prepared']) && is_array($data['prepared'])) ? $data['prepared'] : null,
+        'exec' => (isset($data['exec']) && is_array($data['exec'])) ? $data['exec'] : null,
+        'updated_at' => (int)$data['updated_at'],
+    ];
+}
+
+function api_batch_store_write(string $scope, array $store, ?int $now = null): void
+{
+    $data = [
+        'prepared' => (isset($store['prepared']) && is_array($store['prepared'])) ? $store['prepared'] : null,
+        'exec' => (isset($store['exec']) && is_array($store['exec'])) ? $store['exec'] : null,
+        'updated_at' => $now ?? time(),
+    ];
+    $dir = tfk_state_dir() . '/batches';
+    $file = api_batch_store_path($scope);
+    if ($data['prepared'] === null && $data['exec'] === null) {
+        @unlink($file);
+        return;
+    }
+    tfk_ensure_dir(tfk_state_dir(), 0700);
+    tfk_ensure_dir($dir, 0700);
+    $json = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    if ($json === false) {
+        throw new RuntimeException('Stapelzustand konnte nicht gespeichert werden.');
+    }
+    $tmp = @tempnam($dir, '.tmp-');
+    if ($tmp === false) {
+        throw new RuntimeException('Stapelzustand konnte nicht gespeichert werden.');
+    }
+    @chmod($tmp, 0600);
+    if (@file_put_contents($tmp, $json . "\n", LOCK_EX) === false) {
+        @unlink($tmp);
+        throw new RuntimeException('Stapelzustand konnte nicht gespeichert werden.');
+    }
+    if (!@rename($tmp, $file)) {
+        @unlink($file);
+        if (!@rename($tmp, $file)) {
+            @unlink($tmp);
+            throw new RuntimeException('Stapelzustand konnte nicht gespeichert werden.');
+        }
+    }
+    @chmod($file, 0600);
+}
+
+/** Scope of the active batch store: per device for the remote API, per browser session otherwise. */
+function api_batch_scope(): string
+{
+    $scope = (string)($_SESSION['batch_scope'] ?? '');
+    if ($scope === '') {
+        $scope = 'session-' . hash('sha256', session_id() ?: 'cli');
+        $_SESSION['batch_scope'] = $scope;
+    }
+    return $scope;
+}
+
+/** Re-check device revocation and the remote_enabled switch before each batch step of a remote device. */
+function api_remote_step_guard(array $cfg): ?array
+{
+    if (empty($_SESSION['remote_device']) || !is_array($_SESSION['remote_device'])) {
+        return null; // browser request
+    }
+    $fresh = $cfg;
+    $reloaded = tfk_config_reload();
+    if (is_array($reloaded)) {
+        $fresh = $reloaded;
+    }
+    if (empty($fresh['remote_enabled'])) {
+        return [
+            'reason' => 'remote_disabled',
+            'error' => 'Remote-Zugriff ist auf diesem IServ nicht aktiviert.',
+            'needs_login' => false,
+            'username' => null,
+        ];
+    }
+    $id = (string)($_SESSION['remote_device']['id'] ?? '');
+    $path = devices_record_path($id);
+    $rec = ($path !== null && is_file($path)) ? devices_read_json($path) : null;
+    if ($rec === null || (int)($rec['iserv_uid'] ?? 0) !== (int)($_SESSION['remote_device']['iserv_uid'] ?? 0)) {
+        return [
+            'reason' => 'device_revoked',
+            'error' => 'Gerät wurde widerrufen.',
+            'needs_login' => false,
+            'username' => null,
+        ];
+    }
+    return null;
+}
+
+/**
+ * Execute one queued live-batch operation (shared by browser batch/next and remote batch/run).
+ * The queue lives in the persistent batch store so session cleanup cannot lose progress/history.
+ * Returns structured outcome fields (outcome/halted/uncertain/needs_login/reason/error/done_steps).
+ */
 function api_batch_next_step(array $cfg, int $uid, array $vlans): array
 {
-    if (empty($_SESSION['batch_exec']) || !is_array($_SESSION['batch_exec'])) {
+    $scope = api_batch_scope();
+    $store = api_batch_store_read($scope);
+    if (empty($store['exec']) || !is_array($store['exec'])) {
         throw new ApiError('Kein Stapel aktiv.');
     }
-    $ex = &$_SESSION['batch_exec'];
-    $total = (int)$ex['total'];
-    if ((int)$ex['cursor'] >= $total || !empty($ex['halted'])) {
-        $log = $ex['log'] ?: ['Keine Vorgänge ausgeführt.'];
-        unset($_SESSION['batch_exec']);
+    $ex = $store['exec'];
+    $total = (int)($ex['total'] ?? 0);
+    $finish = static function (array $log) use (&$store, $scope): void {
+        if ($log === []) {
+            $log = ['Keine Vorgänge ausgeführt.'];
+        }
         api_record_history($log);
-        return ['done' => true, 'lines' => [], 'total' => $total];
+        $store['exec'] = null;
+        api_batch_store_write($scope, $store);
+    };
+    $queueAbort = static function (array $guard, int $cursor) use (&$store, $finish, $total): array {
+        $pos = min($cursor + 1, max(1, $total));
+        $line = 'Abgebrochen vor Vorgang ' . $pos . ' von ' . $total . ': ' . (string)($guard['error'] ?? 'Stapel abgebrochen.') . ' Restliche Vorgänge übersprungen.';
+        $log = (isset($store['exec']['log']) && is_array($store['exec']['log'])) ? $store['exec']['log'] : [];
+        $log[] = $line;
+        $finish($log);
+        return [
+            'done' => true, 'lines' => [$line], 'total' => $total, 'done_steps' => $total,
+            'outcome' => 'queue_aborted', 'halted' => true, 'uncertain' => false,
+            'needs_login' => !empty($guard['needs_login']),
+            'username' => $guard['username'] ?? null,
+            'reason' => (string)($guard['reason'] ?? 'aborted'),
+            'error' => (string)($guard['error'] ?? 'Stapel abgebrochen.'),
+        ];
+    };
+
+    if ((int)($ex['cursor'] ?? 0) >= $total || !empty($ex['halted'])) {
+        $log = (isset($ex['log']) && is_array($ex['log']) && $ex['log'] !== []) ? $ex['log'] : ['Keine Vorgänge ausgeführt.'];
+        $finish($log);
+        return [
+            'done' => true, 'lines' => [], 'total' => $total, 'done_steps' => $total,
+            'outcome' => 'done', 'halted' => false, 'uncertain' => false,
+            'needs_login' => false, 'username' => null, 'reason' => null, 'error' => null,
+        ];
     }
+
+    $guard = api_remote_step_guard($cfg);
+    if ($guard !== null) {
+        return $queueAbort($guard, (int)($ex['cursor'] ?? 0));
+    }
+
     $idx = (int)$ex['cursor'];
     $op = $ex['ops'][$idx];
     $state = leases_reservations_state($ex['current']);
@@ -232,11 +391,20 @@ function api_batch_next_step(array $cfg, int $uid, array $vlans): array
     $opError = leases_reservations_check($state, $op);
     $desc = leases_op_description($op);
     $line = '';
+    $outcome = 'ok';
+    $halted = false;
+    $uncertain = false;
+    $needsLogin = false;
+    $reason = null;
+    $errText = null;
+    $username = null;
+
     if ($opError !== null) {
         $line = 'Übersprungen · ' . $desc . ': ' . $opError;
         $ex['outcomes'][] = ['index' => $idx, 'status' => 'skipped'];
         $ex['cursor'] = $idx + 1;
         $ex['log'][] = $line;
+        $outcome = 'skipped';
     } else {
         $change = leases_batch_change($op, (int)$ex['network'], $vlans);
         if (($change['description'] ?? '') !== '') {
@@ -244,11 +412,17 @@ function api_batch_next_step(array $cfg, int $uid, array $vlans): array
         }
         try {
             $client = api_opn_client($cfg, $uid);
+            // Repeat the revocation/disable check immediately before the write (api_opn_client may have re-logged in).
+            $guard = api_remote_step_guard($cfg);
+            if ($guard !== null) {
+                return $queueAbort($guard, $idx);
+            }
             $client->applyChange((string)$change['path'], $change['body']);
             $line = 'OK · ' . $desc;
             $ex['outcomes'][] = ['index' => $idx, 'status' => 'ok'];
             $ex['cursor'] = $idx + 1;
             $ex['log'][] = $line;
+            $outcome = 'ok';
         } catch (OpnError $e) {
             $msg = $e->getMessage();
             $transport = str_contains($msg, 'OPNsense-Anfrage fehlgeschlagen')
@@ -262,27 +436,48 @@ function api_batch_next_step(array $cfg, int $uid, array $vlans): array
                 $ex['halted'] = true;
                 $ex['cursor'] = $total;
                 $ex['log'][] = $line;
+                $outcome = 'uncertain';
+                $halted = true;
+                $uncertain = true;
+                $reason = 'uncertain';
+                $errText = 'Schreibvorgang unbestätigt. Bestand aktualisieren und Ergebnis prüfen.';
             } elseif ($e->needsLogin || $transport) {
                 $line = 'Abgebrochen · ' . $desc . ': ' . $msg . ' Restliche Vorgänge übersprungen.';
                 $ex['outcomes'][] = ['index' => $idx, 'status' => 'skipped'];
                 $ex['halted'] = true;
                 $ex['cursor'] = $total;
                 $ex['log'][] = $line;
+                $outcome = 'aborted';
+                $halted = true;
+                $needsLogin = (bool)$e->needsLogin;
+                $reason = $needsLogin ? 'needs_login' : 'transport';
+                $username = $needsLogin ? (creds_username($uid) ?? $e->username) : null;
+                $errText = $needsLogin
+                    ? 'OPNsense-Anmeldung erforderlich.'
+                    : 'OPNsense ist nicht erreichbar. Verbleibende Vorgänge übersprungen.';
             } else {
                 $line = 'Abgelehnt · ' . $desc . ': ' . $msg;
                 $ex['outcomes'][] = ['index' => $idx, 'status' => 'rejected'];
                 $ex['cursor'] = $idx + 1;
                 $ex['log'][] = $line;
+                $outcome = 'rejected';
             }
         }
     }
     $done = ((int)$ex['cursor'] >= $total) || !empty($ex['halted']);
     if ($done) {
-        $log = $ex['log'];
-        unset($_SESSION['batch_exec']);
-        api_record_history($log);
+        $finish((isset($ex['log']) && is_array($ex['log'])) ? $ex['log'] : []);
+    } else {
+        $store['exec'] = $ex;
+        api_batch_store_write($scope, $store);
     }
-    return ['done' => $done, 'lines' => [$line], 'total' => $total];
+    return [
+        'done' => $done, 'lines' => [$line], 'total' => $total,
+        'done_steps' => $done ? $total : (int)$ex['cursor'],
+        'outcome' => $outcome, 'halted' => $halted, 'uncertain' => $uncertain,
+        'needs_login' => $needsLogin, 'username' => $username,
+        'reason' => $reason, 'error' => $errText,
+    ];
 }
 
 function api_dispatch(string $path, array $body, array $cfg, int $uid): array
@@ -486,8 +681,22 @@ function api_dispatch(string $path, array $body, array $cfg, int $uid): array
                 ];
                 $counts[$verb] = ($counts[$verb] ?? 0) + 1;
             }
-            unset($_SESSION['batch_exec']);
-            $_SESSION['batch'] = ['network' => $network, 'label' => $vlan['label'], 'choices' => $choices];
+            $scope = api_batch_scope();
+            $store = api_batch_store_read($scope);
+            if (!empty($store['exec']) && is_array($store['exec'])) {
+                // A new preparation replaces a queued/partial live batch: finalize its history first.
+                $old = $store['exec'];
+                $oldLog = (isset($old['log']) && is_array($old['log'])) ? $old['log'] : [];
+                if ($oldLog !== []) {
+                    $oldTotal = (int)($old['total'] ?? 0);
+                    $oldPos = min((int)($old['cursor'] ?? 0) + 1, max(1, $oldTotal));
+                    $oldLog[] = 'Abgebrochen vor Vorgang ' . $oldPos . ' von ' . $oldTotal . ' (neuer Stapel vorbereitet).';
+                    api_record_history($oldLog);
+                }
+            }
+            $store['prepared'] = ['network' => $network, 'label' => $vlan['label'], 'choices' => $choices];
+            $store['exec'] = null;
+            api_batch_store_write($scope, $store);
             return [
                 'network' => $network,
                 'label' => $vlan['label'],
@@ -500,10 +709,12 @@ function api_dispatch(string $path, array $body, array $cfg, int $uid): array
         }
 
         case 'batch/apply': {
-            if (empty($_SESSION['batch']) || !is_array($_SESSION['batch'])) {
+            $scope = api_batch_scope();
+            $store = api_batch_store_read($scope);
+            if (empty($store['prepared']) || !is_array($store['prepared'])) {
                 throw new ApiError('Kein Stapel vorbereitet.');
             }
-            $batch = $_SESSION['batch'];
+            $batch = $store['prepared'];
             $network = (int)$batch['network'];
             $label = (string)$batch['label'];
             $choices = $batch['choices'];
@@ -533,7 +744,8 @@ function api_dispatch(string $path, array $body, array $cfg, int $uid): array
             $fresh = $snapshot['managed'][$network] ?? [];
             $err = leases_batch_validate($ops, $fresh);
             if ($err !== null) {
-                unset($_SESSION['batch']);
+                $store['prepared'] = null;
+                api_batch_store_write($scope, $store);
                 throw new ApiError($err, ['stale' => true]);
             }
             if (!empty($body['dry_run'])) {
@@ -544,8 +756,8 @@ function api_dispatch(string $path, array $body, array $cfg, int $uid): array
                 api_record_history(array_merge([$label . ' · ' . count($ops) . ' geplante Änderungen'], $lines));
                 return ['dry_run' => true, 'total' => count($ops), 'lines' => $lines];
             }
-            unset($_SESSION['batch']);
-            $_SESSION['batch_exec'] = [
+            $store['prepared'] = null;
+            $store['exec'] = [
                 'network' => $network,
                 'label' => $label,
                 'ops' => $ops,
@@ -556,14 +768,19 @@ function api_dispatch(string $path, array $body, array $cfg, int $uid): array
                 'outcomes' => [],
                 'halted' => false,
             ];
+            api_batch_store_write($scope, $store);
             return ['dry_run' => false, 'total' => count($ops)];
         }
 
-        case 'batch/next':
-            return api_batch_next_step($cfg, $uid, tfk_vlans($cfg));
+        case 'batch/next': {
+            $res = api_batch_next_step($cfg, $uid, tfk_vlans($cfg));
+            return ['done' => $res['done'], 'lines' => $res['lines'], 'total' => $res['total']];
+        }
 
         case 'batch/run': {
-            if (empty($_SESSION['batch_exec']) || !is_array($_SESSION['batch_exec'])) {
+            $scope = api_batch_scope();
+            $store = api_batch_store_read($scope);
+            if (empty($store['exec']) || !is_array($store['exec'])) {
                 throw new ApiError('Kein Stapel aktiv.');
             }
             $maxSteps = (int)($body['max_steps'] ?? 10);
@@ -579,15 +796,52 @@ function api_dispatch(string $path, array $body, array $cfg, int $uid): array
                 $budgetMs = 30000;
             }
             $vlans = tfk_vlans($cfg);
-            $total = (int)($_SESSION['batch_exec']['total'] ?? 0);
+            $total = (int)($store['exec']['total'] ?? 0);
             $start = microtime(true);
             $lines = [];
-            $done = false;
             $steps = 0;
+            $done = false;
+            $halted = false;
+            $uncertain = false;
+            $needsLogin = false;
+            $username = null;
+            $reason = null;
+            $error = null;
+            $processed = 0;
+            $doneSteps = 0;
+            $counts = ['ok' => 0, 'rejected' => 0, 'skipped' => 0, 'uncertain' => 0];
             while ($steps < $maxSteps) {
                 $step = api_batch_next_step($cfg, $uid, $vlans);
                 $lines = array_merge($lines, $step['lines']);
                 $steps++;
+                $doneSteps = (int)($step['done_steps'] ?? $doneSteps);
+                $outcome = (string)($step['outcome'] ?? 'done');
+                if ($outcome !== 'queue_aborted' && $outcome !== 'done') {
+                    $processed++;
+                    if ($outcome === 'ok') {
+                        $counts['ok']++;
+                    } elseif ($outcome === 'rejected') {
+                        $counts['rejected']++;
+                    } elseif ($outcome === 'uncertain') {
+                        $counts['uncertain']++;
+                    } else {
+                        $counts['skipped']++;
+                    }
+                }
+                if (!empty($step['halted'])) {
+                    $halted = true;
+                    $uncertain = array_key_exists('uncertain', $step) ? (bool)$step['uncertain'] : false;
+                    $needsLogin = array_key_exists('needs_login', $step) ? (bool)$step['needs_login'] : false;
+                    if (array_key_exists('username', $step)) {
+                        $username = $step['username'];
+                    }
+                    if (array_key_exists('reason', $step)) {
+                        $reason = $step['reason'];
+                    }
+                    if (array_key_exists('error', $step)) {
+                        $error = $step['error'];
+                    }
+                }
                 $done = (bool)$step['done'];
                 if ($done) {
                     break;
@@ -596,30 +850,37 @@ function api_dispatch(string $path, array $body, array $cfg, int $uid): array
                     break;
                 }
             }
-            $doneSteps = $total;
-            if (!$done && !empty($_SESSION['batch_exec']) && is_array($_SESSION['batch_exec'])) {
-                $doneSteps = (int)($_SESSION['batch_exec']['cursor'] ?? 0);
-            }
             return [
                 'done' => $done,
+                'halted' => $halted,
+                'uncertain' => $uncertain,
+                'needs_login' => $needsLogin,
+                'username' => $username,
+                'reason' => ($done && !$halted) ? null : $reason,
+                'error' => $error,
                 'lines' => $lines,
                 'total' => $total,
+                'processed' => $processed,
+                'counts' => $counts,
                 'progress' => ['done_steps' => $doneSteps, 'total' => $total],
             ];
         }
 
         case 'batch/cancel': {
-            if (empty($_SESSION['batch_exec']) || !is_array($_SESSION['batch_exec'])) {
+            $scope = api_batch_scope();
+            $store = api_batch_store_read($scope);
+            if (empty($store['exec']) || !is_array($store['exec'])) {
                 throw new ApiError('Kein Stapel aktiv.');
             }
-            $ex = $_SESSION['batch_exec'];
+            $ex = $store['exec'];
             $total = (int)$ex['total'];
             $pos = min((int)$ex['cursor'] + 1, max(1, $total));
             $line = 'Abgebrochen vor Vorgang ' . $pos . ' von ' . $total . '.';
-            $log = $ex['log'];
+            $log = (isset($ex['log']) && is_array($ex['log'])) ? $ex['log'] : [];
             $log[] = $line;
-            unset($_SESSION['batch_exec']);
             api_record_history($log);
+            $store['exec'] = null;
+            api_batch_store_write($scope, $store);
             return ['lines' => [$line]];
         }
 
@@ -932,6 +1193,10 @@ function api_handle(string $method, string $path, array $cfg): never
             api_respond(['ok' => false, 'error' => 'Ungültige Anfrage.']);
         }
         $body = $decoded;
+    }
+    // Browser batches are scoped to this PHP session (remote requests use their device id).
+    if (session_id() !== '') {
+        $_SESSION['batch_scope'] = 'session-' . hash('sha256', (string)session_id());
     }
     try {
         $result = api_dispatch($path, $body, $cfg, $uid);

@@ -54,8 +54,11 @@ foreach ([
 }
 $defaultName = devices_validate_pair_request(array_merge($pairParams, ['device_name' => " \t\n"]));
 assert($defaultName['ok'] === true && $defaultName['request']['device_name'] === 'Gerät');
-assert(strlen(devices_sanitize_name(str_repeat('ä', 200))) <= 80 * 2);
+$longName = devices_sanitize_name(str_repeat('ä', 200));
+assert(strlen($longName) <= 80 * 2 && preg_match('//u', $longName) === 1, 'long UTF-8 name stays valid UTF-8');
 assert(devices_sanitize_name("a\x00b\x1fc") === 'abc');
+$invalidUtf8Name = devices_sanitize_name("Bad\xFFiPad");
+assert($invalidUtf8Name === 'BadiPad' && preg_match('//u', $invalidUtf8Name) === 1, 'invalid UTF-8 bytes removed');
 assert(devices_request_valid($v['request']) !== null);
 assert(devices_request_valid(['redirect_uri' => 'https://evil.example']) === null);
 
@@ -138,6 +141,7 @@ $later = devices_authenticate($tok['access_token'], $cfg, $t0 + 120, $accessChec
 assert($later['ok'] === true && $later['record']['last_seen_at'] === $t0 + 100);
 $muchLater = devices_authenticate($tok['access_token'], $cfg, $t0 + 200, $accessCheck);
 assert($muchLater['ok'] === true && $muchLater['record']['last_seen_at'] === $t0 + 200);
+$staleRecord = $muchLater['record'];
 
 // --- Refresh rotation --------------------------------------------------------
 $r = devices_refresh($tok['refresh_token'], $t0 + 200);
@@ -148,8 +152,31 @@ assert(devices_find_by_token($tok['refresh_token'], 'refresh', $t0 + 200)['code'
 assert(devices_refresh($tok['refresh_token'], $t0 + 200)['code'] === 'refresh_invalid');
 $access2 = $r['access_token'];
 $refresh2 = $r['refresh_token'];
+// A stale touch based on the pre-refresh record must not roll back the rotated hashes.
+assert(devices_touch($staleRecord, $t0 + 250) === null, 'stale touch rejected after rotation');
+assert(devices_find_by_token($access2, 'access', $t0 + 250)['ok'] === true, 'new access token survives stale touch');
+assert(devices_find_by_token($refresh2, 'refresh', $t0 + 250)['ok'] === true, 'new refresh token survives stale touch');
+assert(devices_find_by_token($access2, 'access', $t0 + 250)['record']['last_seen_at'] === $t0 + 200, 'stale touch did not modify last_seen');
 assert(devices_authenticate($access2, $cfg, $t0 + 300, $accessCheck)['ok'] === true);
 assert(devices_refresh($refresh2, $t0 + 300 + DEVICES_REFRESH_TTL + 1)['code'] === 'refresh_invalid');
+
+// Concurrent interleaving: a refresh rotates tokens while an old-token request waits for the
+// IServ access check. That stale request must be rejected and must not roll the rotation back.
+$race = devices_issue_tokens(7, 'alice', 'Race iPad', $t0 + 600);
+$oldAccessRace = $race['access_token'];
+$oldRefreshRace = $race['refresh_token'];
+$raceRefreshResult = null;
+$raceCheck = static function (array $cfg, string $username) use (&$raceRefreshResult, $oldRefreshRace, $t0): ?int {
+    $raceRefreshResult = devices_refresh($oldRefreshRace, $t0 + 601);
+    return $username === 'alice' ? 7 : null;
+};
+$raceAuth = devices_authenticate($oldAccessRace, $cfg, $t0 + 602, $raceCheck);
+assert($raceRefreshResult['ok'] === true, 'concurrent refresh succeeded');
+assert($raceAuth['ok'] === false && $raceAuth['http'] === 401 && $raceAuth['code'] === 'token_invalid', 'stale request after concurrent refresh is rejected');
+assert(devices_find_by_token($raceRefreshResult['access_token'], 'access', $t0 + 603)['ok'] === true, 'new access token survives stale request');
+assert(devices_find_by_token($raceRefreshResult['refresh_token'], 'refresh', $t0 + 603)['ok'] === true, 'new refresh token survives stale request');
+assert(devices_find_by_token($oldAccessRace, 'access', $t0 + 603)['code'] === 'token_invalid', 'old access token stays invalid');
+assert(devices_revoke($race['device']['id'], 7) === true);
 
 // --- Devices list / revoke / ownership / expiry cleanup ----------------------
 $list = devices_list_for_user(7, $t0 + 310);
@@ -159,7 +186,9 @@ assert($list[0]['last_seen_at'] === devices_iso($t0 + 300));
 assert(devices_list_for_user(8, $t0 + 310) === []);
 assert(devices_revoke($deviceId, 8) === false, 'other IServ user cannot revoke');
 assert(devices_revoke('../../etc/passwd', 7) === false);
-assert(devices_authenticate($access2, $cfg, $t0 + 310, $accessCheck)['ok'] === true);
+$currentAuth = devices_authenticate($access2, $cfg, $t0 + 310, $accessCheck);
+assert($currentAuth['ok'] === true);
+$currentRecord = $currentAuth['record'];
 assert(devices_authenticate($access2, $cfg, $t0 + DEVICES_ACCESS_TTL + 400, $accessCheck)['code'] === 'token_expired');
 
 // Second device for uid 7; expiry cleanup removes only expired records.
@@ -167,6 +196,8 @@ $tok2 = devices_issue_tokens(7, 'alice', 'Zweites iPad', $t0 + 500);
 $list2 = devices_list_for_user(7, $t0 + 510);
 assert(count($list2) === 2 && $list2[0]['id'] === $tok2['device']['id'], 'newest device first');
 assert(devices_revoke($deviceId, 7) === true);
+assert(!is_file($recPath));
+assert(devices_touch($currentRecord, $t0 + 520) === null, 'touch after revoke does not recreate file');
 assert(!is_file($recPath));
 assert(count(devices_list_for_user(7, $t0 + 520)) === 1);
 assert(devices_list_for_user(7, $t0 + 500 + DEVICES_REFRESH_TTL + 1) === []);

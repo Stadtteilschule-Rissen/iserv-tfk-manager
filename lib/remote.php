@@ -66,6 +66,12 @@ function remote_begin_device_session(array $device): void
     }
     $_SESSION['uid'] = (int)$device['iserv_uid'];
     $_SESSION['iserv_user'] = (string)$device['iserv_user'];
+    $_SESSION['remote_device'] = [
+        'id' => (string)$device['id'],
+        'iserv_uid' => (int)$device['iserv_uid'],
+        'iserv_user' => (string)$device['iserv_user'],
+    ];
+    $_SESSION['batch_scope'] = 'device-' . (string)$device['id'];
 }
 
 /** Token endpoint envelope (shared by device/token and device/refresh). */

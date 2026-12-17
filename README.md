@@ -49,12 +49,15 @@ zusätzlich über eine Remote-API als Remote-Ausführer nutzen.
 - Konfiguration und Geheimnisse kommen über systemd-Credentials: OAuth-Client (`oauth`),
   `/etc/tfkmanager/trust.php` (`trust`) und `/etc/tfkmanager/secret.key` (`secret`).
 - `/var/lib/iserv-tfk-manager` (Modus 0700, `StateDirectory=iserv-tfk-manager`) enthält
-  `pools.json`, `usage.csv`, `history.jsonl`, `credentials/<uid>.json` sowie `devices/` und
-  `pairing/` (Token- und Kopplungscode-Hashes, Dateien Modus 0600).
+  `pools.json`, `usage.csv`, `history.jsonl`, `credentials/<uid>.json` sowie `devices/`,
+  `pairing/` (Token- und Kopplungscode-Hashes), `device-locks/` (Sperrdateien) und `batches/`
+  (vorbereitete/laufende Stapel, gehashte Scope-Dateien, 24 h TTL; Dateien Modus 0600).
 - Die Remote-API liegt unter `https://<iserv>/tfk-manager/remote-api/v1/`, die Kopplungsseite
   unter `/tfk-manager/remote/pair`. Sie nutzt denselben vertraulichen IServ-OAuth-Client wie
   die Browser-Anmeldung; das Client-Secret bleibt serverseitig. Pro Gerät führt der Dienst eine
-  eigene serverseitige Session (`TFKREMOTE`) für OPNsense-Cookies und Stapel.
+  eigene serverseitige Session (`TFKREMOTE`) für die OPNsense-Cookies; vorbereitete und laufende
+  Stapel liegen persistent unter `/var/lib/iserv-tfk-manager/batches/` und überdauern damit
+  auch eine PHP-Session-Bereinigung.
 
 ## Installation als Paket (Verwaltung > Pakete)
 
@@ -179,8 +182,10 @@ und nur einmal im Klartext ausgegeben. Beim Refresh werden beide Tokens rotiert;
 Access- und altes Refresh-Token sind sofort ungültig, die Geräte-ID bleibt gleich. Vor der
 Rotation prüft das Paket erneut die IServ-Berechtigung. Abgelaufene Access-Tokens beantworten
 die Operationsendpunkte mit HTTP 401 `token_expired` – die App ruft dann einmal `device/refresh`
-auf und wiederholt die Anfrage. Bei `token_invalid`, `refresh_invalid` oder `forbidden` ist eine
-erneute Kopplung nötig.
+auf und wiederholt die Anfrage. Bei `token_invalid` oder `refresh_invalid` ist eine erneute
+Kopplung nötig. `forbidden` bedeutet, dass die IServ-Berechtigung gerade fehlt; bestehende
+Tokens funktionieren innerhalb ihrer Laufzeit wieder, sobald der Zugriff erneut erteilt wurde
+(sonst nach Ablauf neu koppeln).
 
 Geräte und Kopplungscodes liegen unter `/var/lib/iserv-tfk-manager/devices/` bzw.
 `/var/lib/iserv-tfk-manager/pairing/` (nur Hashes, Dateimodus 0600). Angemeldete Geräte listet
@@ -202,11 +207,14 @@ gespeicherten Zugangsdaten; `opnsense/forget` löscht die gespeicherten Zugangsd
 IServ-Benutzers (auch für die Web-Oberfläche). Die TLS-Prüfung zur OPNsense nutzt das
 Systemvertrauen bzw. die CA aus `/etc/tfkmanager/trust.php`.
 
-Jedes Gerät hat einen eigenen serverseitigen Zustand (OPNsense-Sitzungscookies und
-vorbereiteter/laufender Stapel), der getrennt von der Browser-Sitzung unter einer
-gerätegebundenen PHP-Session (`TFKREMOTE`, ohne Cookies an den Client) liegt, einen Token-Refresh
-überdauert und beim Widerruf gelöscht wird. `last_seen_at` wird höchstens etwa einmal pro Minute
-aktualisiert.
+Jedes Gerät hat einen eigenen serverseitigen Zustand, getrennt von der Browser-Sitzung: Die
+OPNsense-Sitzungscookies liegen in einer gerätegebundenen PHP-Session (`TFKREMOTE`, ohne Cookies
+an den Client), vorbereitete und laufende Stapel in `/var/lib/iserv-tfk-manager/batches/`
+(24 h TTL, überdauern eine Session-Bereinigung). Beides übersteht einen Token-Refresh. Vor jedem
+Schritt eines laufenden Remote-Stapels prüft der Dienst erneut, ob das Gerät noch existiert und
+`remote_enabled` gesetzt ist; nach Widerruf oder Deaktivierung werden die restlichen Vorgänge
+übersprungen und im Verlauf protokolliert. `last_seen_at` wird höchstens etwa einmal pro Minute
+aktualisiert; Geräteänderungen sind pro Gerät per `flock` gesperrt.
 
 ### Direkt zuerst, Remote als Rückfallweg
 
@@ -215,10 +223,11 @@ Nichterreichbarkeit auf die konfigurierte IServ-Instanz als Remote-Ausführer zu
 der Kopplung fragt sie `GET <api_base>/meta` ab (funktioniert ohne Token und meldet
 `remote_enabled`); die Antwort liefert `instance`, `api_base` und `pair_url`. Die App speichert
 Tokens im Keychain und protokolliert niemals Tokens, Kopplungscodes oder PKCE-Verifier. Bei
-`token_expired` ruft sie einmal `device/refresh` und wiederholt die Anfrage; bei `token_invalid`,
-`refresh_invalid` oder `forbidden` koppelt sie neu; bei `remote_disabled` zeigt sie an, dass der
-Remote-Zugriff auf dem IServ deaktiviert ist. Das Redirect-Schema muss exakt `tfkmanager://pair`
-sein.
+`token_expired` ruft sie einmal `device/refresh` und wiederholt die Anfrage; bei `token_invalid`
+oder `refresh_invalid` koppelt sie neu; bei `forbidden` zeigt sie an, dass die
+IServ-Berechtigung fehlt (bestehende Tokens funktionieren nach Wiederherstellung innerhalb ihrer
+Laufzeit wieder); bei `remote_disabled` zeigt sie an, dass der Remote-Zugriff auf dem IServ
+deaktiviert ist. Das Redirect-Schema muss exakt `tfkmanager://pair` sein.
 
 ## Dateien und Schlüssel
 

@@ -10,8 +10,9 @@ aber mit Bearer-Tokens statt mit Browser-Session und CSRF-Token.
 - Übertragung: HTTPS, JSON UTF-8 (`Content-Type: application/json`); alle Zeitstempel sind UTC
   im Format `YYYY-MM-DDTHH:MM:SSZ` (z. B. `2026-12-17T10:00:00Z`)
 - Keine Cookies: Die Remote-API setzt keine Cookies und verwendet keine Browser-Session.
-  Der gerätegebundene Serverzustand (OPNsense-Cookies, Stapel) liegt in einer eigenen
-  serverseitigen PHP-Session (`TFKREMOTE`) auf dem IServ.
+  Gerätegebundene OPNsense-Cookies liegen in einer eigenen serverseitigen PHP-Session
+  (`TFKREMOTE`), vorbereitete/laufende Stapel persistent im Stapelspeicher des IServ
+  (`batches/`, 24 h TTL); beides überdauert einen Token-Refresh.
 - Pairing-Seite: `GET/POST <iserv>/tfk-manager/remote/pair` (HTML, deutsch); das
   Redirect-Schema ist fest `tfkmanager://pair` (`TFK_PAIR_REDIRECT_URI`).
 - Basis-Pfad: Die URLs unterhalb werden mit dem üblichen Basis-Pfad `/tfk-manager` gezeigt.
@@ -347,7 +348,7 @@ und einen HTTP-Status ungleich 200:
 | 401 | `refresh_invalid` | Refresh-Token fehlt, ungültig, abgelaufen oder bereits rotiert | Neu koppeln; Token im Keychain löschen |
 | 401 | `token_invalid` | Access-Token fehlt, unbekannt, ungültig, widerrufen oder alt (nach Rotation) | Neu koppeln (Refresh löst das nicht); Token löschen |
 | 401 | `token_expired` | Access-Token abgelaufen, Refresh-Token aber noch gültig | Einmal `device/refresh` aufrufen, neue Tokens speichern, Anfrage einmal wiederholen |
-| 403 | `forbidden` | IServ-Berechtigung entfernt oder UID passt nicht | Zugriff nicht möglich; erst nach Wiederherstellung der IServ-Berechtigung neu koppeln |
+| 403 | `forbidden` | IServ-Berechtigung entfernt oder UID passt nicht | Zugriff nicht möglich; nach Wiederherstellung der IServ-Berechtigung funktionieren bestehende Tokens innerhalb ihrer Laufzeit wieder, sonst neu koppeln |
 | 403 | `remote_disabled` | Remote-Funktion auf dem IServ deaktiviert | Dem Benutzer melden, dass Remote-Zugriff auf dem IServ deaktiviert ist; nicht wiederholt anfragen |
 | 404 | `not_found` | Unbekannte Remote-Route bzw. unbekannter Pfad | URL/App-Version prüfen |
 | 405 | `method_not_allowed` | Falsche HTTP-Methode (`meta` nur `GET`, alle anderen `v1/`-Routen `POST`) | Client korrigieren |
@@ -438,14 +439,24 @@ Nutzlasten und Antworten wie in [`docs/API.md`](API.md):
 
 ### Gerätegebundener Serverzustand
 
-Der Zustand jedes gekoppelten Geräts liegt in einer separaten serverseitigen PHP-Session mit
-dem Namen `TFKREMOTE`, die deterministisch aus der Geräte-ID abgeleitet und ohne Cookies an den
-Client geführt wird (`session.use_cookies=0`, `Set-Cookie` wird entfernt). Sie enthält die
-OPNsense-Session-Cookies und den vorbereiteten bzw. laufenden Stapel (`batch`/`batch_exec`).
-Sie ist von der Browser-Sitzung (`TFKMANAGERSESS`) getrennt, überdauert einen Token-Refresh
-(weil die Geräte-ID gleich bleibt) und wird beim Widerruf des Geräts gelöscht. Ein neues Gerät
-beginnt mit leerem OPNsense-Zustand, kann aber die für den IServ-Benutzer gespeicherten
-Zugangsdaten nutzen.
+Die OPNsense-Session-Cookies jedes gekoppelten Geräts liegen in einer separaten serverseitigen
+PHP-Session mit dem Namen `TFKREMOTE`, die deterministisch aus der Geräte-ID abgeleitet und ohne
+Cookies an den Client geführt wird (`session.use_cookies=0`, `Set-Cookie` wird entfernt). Sie ist
+von der Browser-Sitzung (`TFKMANAGERSESS`) getrennt, überdauert einen Token-Refresh (weil die
+Geräte-ID gleich bleibt) und wird beim Widerruf des Geräts gelöscht. Ein neues Gerät beginnt mit
+leerem OPNsense-Zustand, kann aber die für den IServ-Benutzer gespeicherten Zugangsdaten nutzen
+(eine abgelaufene Session wird transparent per Auto-Login ersetzt).
+
+Vorbereitete und laufende Stapel (`batch`/`batch_exec`) liegen **nicht** in der PHP-Session,
+sondern persistent unter `/var/lib/iserv-tfk-manager/batches/` (Dateiname = SHA-256 des
+Scopes aus Geräte-ID bzw. Browser-Session, Modus 0600, 24 h TTL). Dadurch überdauern sie eine
+PHP-Session-Bereinigung oder einen Neustart; ein laufender Stapel kann nach einer
+Session-Bereinigung mit dem nächsten `batch/run` fortgesetzt werden (OPNsense meldet sich dabei
+ggf. automatisch mit den gespeicherten Zugangsdaten an). Geräteeinträge werden pro Gerät per
+`flock` (`device-locks/`) serialisiert: `last_seen_at` wird unter der Sperre nur aktualisiert,
+wenn der Access-Token-Hash noch zum aktuellen Stand passt (ein paralleler Request kann eine
+Token-Rotation nicht zurückdrehen), und Refresh/Widerruf sind gegeneinander und gegen
+gleichzeitige Refreshs abgesichert.
 
 ## Operationsendpunkte
 
@@ -495,10 +506,12 @@ Schreibvorgang pro Anfrage). Für langsame Verbindungen kann die App stattdessen
 Chunk-Ausführung der Remote-API verwenden:
 
 1. `POST batch/prepare` mit den Inventarparametern berechnet die Auswahlmöglichkeiten und legt
-   sie im Gerätezustand ab. Die Antwort enthält `choices` mit `id`, `verb`, `lease`, `old`,
-   `blockers`, `selected`, `blocked`, `description` sowie `adds`/`updates`/`deletes` (siehe
-   [`docs/API.md`](API.md)). Ein erneutes `batch/prepare` verwirft einen zuvor eingereihten
-   Stapel im Gerätezustand.
+   sie im persistenten Stapelspeicher des Geräts ab. Die Antwort enthält `choices` mit `id`,
+   `verb`, `lease`, `old`, `blockers`, `selected`, `blocked`, `description` sowie
+   `adds`/`updates`/`deletes` (siehe [`docs/API.md`](API.md)). Ein erneutes `batch/prepare`
+   verwirft einen zuvor eingereihten oder teilweise ausgeführten Stapel; wurden daraus bereits
+   Vorgänge ausgeführt (Log nicht leer), wird dessen Verlauf vorher mit
+   `Abgebrochen vor Vorgang X von Y (neuer Stapel vorbereitet).` abgeschlossen.
 2. `POST batch/apply` mit `{"selected": [choiceIds], "dry_run": false}` prüft die Auswahl gegen
    einen frisch geladenen Live-Snapshot der Reservierungen. Weicht der Snapshot vom vorbereiteten
    Stand ab, antwortet der Server mit HTTP 200 `{"ok":false,"stale":true,"error":"Reservierung geändert: ..."}`
@@ -533,38 +546,70 @@ Chunk-Ausführung der Remote-API verwenden:
    {
      "ok": true,
      "done": false,
+     "halted": false,
+     "uncertain": false,
+     "needs_login": false,
+     "username": null,
+     "reason": null,
+     "error": null,
      "lines": ["OK · Hinzufügen pc-1 · 10.6.1.5 · AA:BB:CC:DD:EE:FF"],
      "total": 3,
+     "processed": 1,
+     "counts": {"ok": 1, "rejected": 0, "skipped": 0, "uncertain": 0},
      "progress": {"done_steps": 1, "total": 3}
    }
    ```
 
    - `lines` enthält die Ergebniszeilen der in diesem Aufruf ausgeführten Schritte (deutsch).
    - `progress.done_steps` ist der aktuelle Fortschritt (bei `done: true` gleich `total`),
-     `total` die Gesamtzahl der eingereihten Vorgänge.
-   - Die Schleife endet, sobald `done: true` ist. Ein erneuter `batch/run`-Aufruf nach `done`
-     liefert HTTP 200 `{"ok":false,"error":"Kein Stapel aktiv."}`. Auch ohne aktiven Stapel
-     (z. B. nach `batch/apply` mit `dry_run: true` oder ohne vorheriges `apply`) kommt
-     `"Kein Stapel aktiv."`.
+     `total` die Gesamtzahl der eingereihten Vorgänge. `processed` und `counts` beschreiben nur
+     diesen Aufruf (`ok`, `rejected`, `uncertain`; ein OPNsense-Login-/Transport-Abbruch zählt als
+     `skipped`; bricht die Vorabprüfung vor einem Schritt ab, bleiben sie unverändert).
+   - **Strukturierte Ergebnisse statt nur Text:** Bei normalem Abschluss (auch mit abgelehnten
+     Zeilen) sind `halted`, `uncertain`, `needs_login` `false` und `reason`/`error` `null`;
+     `counts.rejected` meldet abgelehnte Zeilen. Hält der Stapel sicherheitshalber an, ist
+     `done: true` **und** `halted: true`; `reason` ist dann `uncertain`, `needs_login`,
+     `transport`, `device_revoked`, `remote_disabled` oder `access_check_failed`, `error` enthält
+     eine deutsche Zusammenfassung, `uncertain`/`needs_login` spiegeln die kritischen Fälle und
+     `username` den gemerkten OPNsense-Benutzernamen (bei `needs_login`). Die App darf einen
+     solchen Abschluss nicht als erfolgreich behandeln.
+   - **Widerruf/Deaktivierung während eines Chunks:** Vor jedem Schritt prüft der Dienst erneut,
+     ob der Geräteeintrag noch existiert und `remote_enabled` in der aktuellen Konfiguration
+     gesetzt ist. Fehlt das Gerät (`device_revoked`) oder ist Remote deaktiviert
+     (`remote_disabled`), wird der Stapel mit einer Abbruchzeile beendet, der Rest übersprungen
+     und der Verlauf geschrieben; es folgt kein weiterer OPNsense-Schreibvorgang.
+   - Die Schleife endet, sobald `done: true` ist; bei `halted: true` zeigt die App `error` an und
+     aktualisiert/verifiziert den Bestand. Ein erneuter `batch/run`-Aufruf nach `done` liefert
+     HTTP 200 `{"ok":false,"error":"Kein Stapel aktiv."}`. Auch ohne aktiven Stapel (z. B. nach
+     `batch/apply` mit `dry_run: true` oder ohne vorheriges `apply`) kommt `"Kein Stapel aktiv."`.
 
    Ergebniszeilen der Schritte:
 
    - `OK · <Beschreibung>`
-   - `Abgelehnt · <Beschreibung>: <Meldung>` – OPNsense hat den Vorgang abgelehnt; der Stapel
+   - `Abgelehnt · <Beschreibung>: <Meldung>` - OPNsense hat den Vorgang abgelehnt; der Stapel
      läuft mit den verbleibenden Vorgängen weiter.
-   - `Übersprungen · <Beschreibung>: <Meldung>` – Vorgang wurde gegen den simulierten Zustand
+   - `Übersprungen · <Beschreibung>: <Meldung>` - Vorgang wurde gegen den simulierten Zustand
      als ungültig erkannt und nicht gesendet; der Stapel läuft weiter.
-   - `Unbestätigt · <Beschreibung>: <Meldung>. <n> verbleibende Vorgänge übersprungen.` – der
-     Schreibvorgang ist im Ergebnis unklar (`uncertain`); der Stapel hält sofort an, die
-     verbleibenden Vorgänge werden übersprungen und nicht gesendet.
-   - `Abgebrochen · <Beschreibung>: <Meldung> Restliche Vorgänge übersprungen.` – OPNsense-
-     Anmeldung erforderlich oder Transportfehler; der Stapel hält an und überspringt den Rest.
+   - `Unbestätigt · <Beschreibung>: <Meldung>. <n> verbleibende Vorgänge übersprungen.` - der
+     Schreibvorgang ist im Ergebnis unklar (`uncertain`, `halted: true`); der Stapel hält sofort
+     an, die verbleibenden Vorgänge werden übersprungen und nicht gesendet.
+   - `Abgebrochen · <Beschreibung>: <Meldung> Restliche Vorgänge übersprungen.` - OPNsense-
+     Anmeldung erforderlich (`needs_login: true`, `reason: "needs_login"`) oder Transportfehler
+     (`reason: "transport"`); der Stapel hält an und überspringt den Rest.
+   - `Abgebrochen vor Vorgang X von Y: <Meldung> Restliche Vorgänge übersprungen.` - Vorabprüfung
+     vor einem Schritt hat den Stapel beendet (z. B. `device_revoked` oder `remote_disabled`);
+     dieser Schritt und alle folgenden wurden nicht verarbeitet.
 
    Schreibvorgänge werden höchstens einmal gesendet. Der Verlaufseintrag wird genau einmal
-   geschrieben, wenn der Stapel in `batch/run` abgeschlossen oder angehalten wurde oder wenn
-   `batch/cancel` aufgerufen wird. Bei `done: true` ist der Stapel im Gerätezustand gelöscht;
-   `lines` kann in diesem Aufruf mehrere Zeilen enthalten (z. B. letzter erfolgreicher Vorgang
-   plus `Unbestätigt · ...` oder `Abgebrochen · ...`).
+   geschrieben, wenn der Stapel in `batch/run` abgeschlossen oder angehalten wurde, wenn
+   `batch/cancel` aufgerufen wird oder wenn ein neues `batch/prepare` einen bereits teilweise
+   ausgeführten Stapel ersetzt. Der laufende Stapel liegt persistent im Stapelspeicher des
+   Geräts (24 h TTL) und nicht in der PHP-Session; eine Session-Bereinigung mitten im Stapel
+   verliert daher weder Fortschritt noch Verlauf. Läuft ein teilweise ausgeführter Stapel nach
+   den 24 h ab, wird sein Verlauf beim nächsten Zugriff mit
+   `Abgebrochen vor Vorgang X von Y (Stapel abgelaufen).` abgeschlossen. Bei `done: true` ist der
+   Stapel im Gerätezustand gelöscht; `lines` kann in diesem Aufruf mehrere Zeilen enthalten
+   (z. B. letzter erfolgreicher Vorgang plus `Unbestätigt · ...` oder `Abgebrochen · ...`).
 4. Abbruch zwischen Teilen: Die App beendet die `batch/run`-Schleife (keine weiteren Aufrufe)
    und ruft `POST batch/cancel` mit `{}` auf. Antwort (HTTP 200):
 
@@ -618,7 +663,9 @@ Empfohlenes Verhalten:
    - **HTTP 401 `token_invalid`:** Access-Token ungültig, unbekannt oder widerrufen (auch nach
      Rotation oder Widerruf unter „Geräte“) → Tokens löschen und neu koppeln.
    - **HTTP 403 `forbidden`:** IServ-Berechtigung wurde entzogen → nicht in einer Schleife weiter
-     versuchen; Hinweis anzeigen und erst nach Wiederherstellung der Berechtigung neu koppeln.
+     versuchen; Hinweis anzeigen. Nach Wiederherstellung der Berechtigung funktionieren
+     bestehende Tokens innerhalb ihrer Laufzeit wieder; ist das Token inzwischen abgelaufen oder
+     wurde das Gerät widerrufen, neu koppeln.
    - **HTTP 403 `remote_disabled`:** Dem Benutzer anzeigen, dass der Remote-Zugriff auf dem IServ
      deaktiviert ist; keine Wiederholungsschleife.
    - **HTTP 503 `access_check_failed`:** Vorübergehender Fehler der IServ-Berechtigungsprüfung →
@@ -653,19 +700,25 @@ Empfohlenes Verhalten:
   vorher erneut geprüft.
 - **Dateien und Zustand:** Geräteeinträge liegen unter
   `/var/lib/iserv-tfk-manager/devices/<id>.json`, Kopplungscodes unter
-  `/var/lib/iserv-tfk-manager/pairing/<hash>.json`; Dateien haben Modus 0600, Verzeichnisse
-  0700, und es werden keine Klartext-Tokens/-Codes gespeichert. Die genannten Dateien liegen im
-  `StateDirectory` des Dienstes; die gerätegebundene PHP-Session liegt im Session-Verzeichnis
-  des Dienstes. OPNsense-Zugangsdaten liegen verschlüsselt (AES-256-GCM) pro IServ-Benutzer
-  unter `/var/lib/iserv-tfk-manager/credentials/<uid>.json`; der Schlüssel liegt in
+  `/var/lib/iserv-tfk-manager/pairing/<hash>.json`, Sperrdateien unter `device-locks/` und
+  Stapel unter `batches/<hash>.json` (24 h TTL); Dateien haben Modus 0600, Verzeichnisse 0700,
+  und es werden keine Klartext-Tokens/-Codes gespeichert. Geräteänderungen (Refresh, Widerruf,
+  `last_seen_at`) sind pro Gerät per `flock` serialisiert; ein paralleler Request mit altem
+  Tokenstand kann eine Rotation nicht zurückdrehen und wird mit `token_invalid` abgewiesen. Die
+  genannten Dateien liegen im `StateDirectory` des Dienstes; die gerätegebundene PHP-Session
+  (nur OPNsense-Cookies) liegt im Session-Verzeichnis des Dienstes. OPNsense-Zugangsdaten liegen
+  verschlüsselt (AES-256-GCM) pro IServ-Benutzer unter
+  `/var/lib/iserv-tfk-manager/credentials/<uid>.json`; der Schlüssel liegt in
   `/etc/tfkmanager/secret.key` (Modus 0600). TLS-Vertrauen zur OPNsense: Systemvertrauen oder CA
   in `/etc/tfkmanager/trust.php`.
 - **Berechtigung und Widerruf:** Jede authentifizierte Anfrage prüft die IServ-Gruppen/-Rollen
   (`TfkmanagerAllowedGroups`, `TfkmanagerAllowedRoles`) und das aktive Konto erneut. Ein
-  Widerruf löscht Geräteeintrag und gerätegebundenen Serverzustand sofort; beide Tokens werden
-  ungültig. Geräte gehören dem IServ-Benutzer, der sie gekoppelt hat; die Browserliste zeigt nur
-  eigene Geräte. `last_seen_at` wird höchstens etwa einmal pro Minute aktualisiert (mindestens
-  55 Sekunden Abstand).
+  Widerruf löscht Geräteeintrag und gerätegebundenen Sessionzustand sofort; beide Tokens werden
+  ungültig. Ein bereits laufender `batch/run`-Chunk prüft vor jedem weiteren Schritt erneut, ob
+  das Gerät noch existiert und `remote_enabled` gesetzt ist, und bricht sonst mit
+  `device_revoked`/`remote_disabled` ab. Geräte gehören dem IServ-Benutzer, der sie gekoppelt
+  hat; die Browserliste zeigt nur eigene Geräte. `last_seen_at` wird höchstens etwa einmal pro
+  Minute aktualisiert (mindestens 55 Sekunden Abstand).
 - **Header und Cookies:** Remote-Antworten setzen `Cache-Control: no-store`,
   `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`,
   `Content-Security-Policy: default-src 'none'` und entfernen `Set-Cookie`. Die Authentifizierung
@@ -755,10 +808,11 @@ while :; do
     -H 'Content-Type: application/json' \
     -d '{"max_steps":1,"time_budget_ms":12000}')"
   printf '%s\n' "$RESP"
+  # Bei halted=true nicht als Erfolg werten: error anzeigen, Bestand aktualisieren.
   [ "$(printf '%s' "$RESP" | jq -r '.done // false')" = "true" ] && break
 done
 # Beispiel letzte Antwort:
-# {"ok":true,"done":true,"lines":["OK · Hinzufügen pc-1 · 10.6.1.5 · AA:BB:CC:DD:EE:FF"],"total":2,"progress":{"done_steps":2,"total":2}}
+# {"ok":true,"done":true,"halted":false,"uncertain":false,"needs_login":false,"username":null,"reason":null,"error":null,"lines":["OK · Hinzufügen pc-1 · 10.6.1.5 · AA:BB:CC:DD:EE:FF"],"total":2,"processed":1,"counts":{"ok":1,"rejected":0,"skipped":0,"uncertain":0},"progress":{"done_steps":2,"total":2}}
 ```
 
 Abbruch zwischen zwei Teilen (statt weiterem `batch/run`):
