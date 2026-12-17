@@ -1,0 +1,7 @@
+iserv-tfk-manager (1.0.0) stable; urgency=medium
+
+  * Erstes Debian-Paket: TFK Manager als IServ-Anwendung unter
+    https://<iserv>/tfk-manager/, inklusive DB-Rolle, OAuth-Client,
+    nginx-Location, systemd-Dienst, Einstellungen und Navigationseintrag.
+
+ -- Stadtteilschule Rissen <noreply@campus-rissen.de>  Thu, 17 Dec 2026 12:00:00 +0100

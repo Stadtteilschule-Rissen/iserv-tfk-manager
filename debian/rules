@@ -1,0 +1,7 @@
+#!/usr/bin/make -f
+%:
+	dh $@
+
+# iservchk starts the service (chk.d/60oauth/90tfkmanager) once chkoauthclients has written the credentials.
+override_dh_installsystemd:
+	dh_installsystemd --no-enable --no-start

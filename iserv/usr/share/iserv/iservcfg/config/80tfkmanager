@@ -1,0 +1,30 @@
+TfkmanagerOpnsenseUrl:
+name		OPNsense-Adresse
+description	OPNsense-Adresse, z. B. https://firewall.schule.de (Port 81 wird ergänzt, wenn keiner angegeben ist)
+group		Modul: TFK Manager
+type		string
+default		
+TfkmanagerVlans:
+name		Verwaltete VLANs
+description	Verwaltete VLANs je Eintrag Label|Schnittstelle|Aliase (Komma-getrennt), z. B. Grünes Netz|lan|lan,Gruen
+group		Modul: TFK Manager
+type		array
+default		("Grünes Netz|lan|lan,Gruen" "BYOD|opt4|opt4,WLANBYOD" "Peripherie|opt10|opt10,Peripherie")
+TfkmanagerAllowedGroups:
+name		Berechtigte Gruppen
+description	IServ-Gruppenkonten oder Gruppennamen, die die Seite nutzen dürfen (Standard: Admins und Domain Admins)
+group		Modul: TFK Manager
+type		array
+default		("admins" "domain.admins")
+TfkmanagerAllowedRoles:
+name		Berechtigte Rollen
+description	Zusätzliche IServ-Rollen, die die Seite nutzen dürfen (optional)
+group		Modul: TFK Manager
+type		array
+default		()
+TfkmanagerMenuGroups:
+name		Navigationseintrag sichtbar für
+description	Gruppen, die den Navigationseintrag „TFK Manager“ sehen (Gruppenkonto oder Name, z. B. st-kollegium). Leer = Sichtbarkeit unter Verwaltung > Navigation pflegen. Sonst übernimmt iservchk diese Liste bei jedem Lauf und überschreibt Änderungen in der Navigation.
+group		Modul: TFK Manager
+type		array
+default		()

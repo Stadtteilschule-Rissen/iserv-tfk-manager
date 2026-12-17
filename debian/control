@@ -1,0 +1,20 @@
+Source: iserv-tfk-manager
+Section: web
+Priority: optional
+Maintainer: Stadtteilschule Rissen <noreply@campus-rissen.de>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.6.2
+Rules-Requires-Root: no
+Homepage: https://github.com/Stadtteilschule-Rissen/iserv-tfk-manager
+
+Package: iserv-tfk-manager
+Architecture: all
+Depends: ${misc:Depends}, adduser, iserv-portal, php-cli, php-curl, php-pgsql, php-xml
+# Both tags make the package show up under Verwaltung > Pakete (IServ PackageRepository filter).
+XB-Tag: suite::iserv:portal, role::plugin, implemented-in::php
+Description: IServ: DHCP-Verwaltung für OPNsense-Schulnetze
+ TFK Manager als IServ-Anwendung unter https://<iserv>/tfk-manager/: zeigt
+ aktuelle DHCP-Leases, gleicht Inventarlisten mit den Reservierungen der
+ OPNsense-Firewall ab, wandelt dynamische Leases in statische um und
+ verwaltet Adressbereiche. Anmeldung per IServ-OAuth, OPNsense-Zugang je
+ Benutzer verschlüsselt gespeichert.

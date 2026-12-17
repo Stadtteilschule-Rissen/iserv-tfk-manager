@@ -1,0 +1,4 @@
+# iserv-tfk-manager: start only after 80auth_clients has written the OAuth credentials
+Test "tfkmanager: start service"
+  "systemctl is-enabled --quiet iserv-tfk-manager && systemctl is-active --quiet iserv-tfk-manager"
+  "systemctl enable --now iserv-tfk-manager"

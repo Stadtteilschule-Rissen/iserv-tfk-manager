@@ -1,0 +1,13 @@
+
+# iserv-tfk-manager (^~ so IServ's regex locations for fonts/assets don't take over)
+location = /tfk-manager {
+    return 301 /tfk-manager/;
+}
+location ^~ /tfk-manager/fonts/ {
+    alias /usr/share/iserv/css/assets/fonts/;
+}
+location ^~ /tfk-manager/ {
+    proxy_pass http://127.0.0.1:8712;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto https;
+}

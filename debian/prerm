@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+
+# dh_installsystemd --no-start adds no stop; iservchk starts the service, so stop it here.
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+    deb-systemd-invoke stop iserv-tfk-manager.service >/dev/null || true
+fi
+
+#DEBHELPER#

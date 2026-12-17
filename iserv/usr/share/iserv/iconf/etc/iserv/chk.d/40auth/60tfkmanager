@@ -1,0 +1,5 @@
+# iserv-tfk-manager: settings file and OAuth client definition (registered by 60oauth/80auth_clients)
+MkDir 0755 root:root /etc/tfkmanager
+Check /etc/tfkmanager/config.php
+ChPerm 0644 root:root /etc/tfkmanager/config.php
+Check /var/lib/iserv/auth/clients/tfkmanager.json

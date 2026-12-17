@@ -1,0 +1,64 @@
+# Builds the .deb on a version tag and attaches it to the GitHub release.
+# Stadtteilschule-Rissen/apt picks it up within the hour and publishes it on apt.campus-rissen.de.
+name: release
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  deb:
+    runs-on: ubuntu-latest
+    container: debian:bookworm # same release as IServ
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build package
+        run: |
+          apt-get update -q
+          apt-get install -qy --no-install-recommends build-essential debhelper php-cli php-curl php-pgsql php-xml
+          test "$(dpkg-parsechangelog -S Version)" = "${GITHUB_REF_NAME#v}" # tag must match debian/changelog
+          chmod +x debian/rules debian/postinst debian/prerm debian/postrm \
+            iserv/usr/share/iserv/iconf/etc/iserv/chk.d/60oauth/96tfkmanager_menu_groups.pl
+          php -d zend.assertions=1 -d assert.exception=1 test.php
+          dpkg-buildpackage -us -uc -b
+          dpkg-deb -f ../iserv-tfk-manager_*_all.deb Tag | grep -q 'role::plugin'
+          # guard: templates must be in the package even if .gitignore matches paths like config.php
+          dpkg-deb -c ../iserv-tfk-manager_*_all.deb > /tmp/contents
+          grep -q 'iconf/etc/tfkmanager/config.php/40config.pl' /tmp/contents
+          grep -q 'share/iserv/db/z_tfkmanager.sql' /tmp/contents
+          grep -q 'lib/systemd/system/iserv-tfk-manager.service' /tmp/contents
+          grep -q 'iconf/etc/nginx/server-iserv.local/50tfkmanager' /tmp/contents
+          grep -q 'iconf/etc/iserv/chk.d/40auth/60tfkmanager' /tmp/contents
+          grep -q 'iconf/etc/iserv/chk.d/60oauth/95tfkmanager_menu.templ' /tmp/contents
+          grep -q 'iconf/etc/iserv/chk.d/60oauth/96tfkmanager_menu_groups.pl' /tmp/contents
+          grep -q 'iconf/etc/postgresql/all/pg_ident.conf/20tfkmanager' /tmp/contents
+          grep -q 'iconf/var/lib/iserv/auth/clients/tfkmanager.json/40tfkmanager.templ' /tmp/contents
+          grep -q 'share/iserv/iservcfg/config/80tfkmanager' /tmp/contents
+          grep -q 'share/iserv-tfk-manager/trust.example.php' /tmp/contents
+          grep -q 'share/iserv-tfk-manager/index.php' /tmp/contents
+          grep -q 'share/iserv-tfk-manager/api.php' /tmp/contents
+          grep -q 'share/iserv-tfk-manager/lib/leases.php' /tmp/contents
+          grep -q 'share/iserv-tfk-manager/assets/app.js' /tmp/contents
+          grep -q 'share/iserv-tfk-manager/assets/app.css' /tmp/contents
+          mkdir out && mv ../iserv-tfk-manager_*_all.deb out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb
+          path: out/
+
+  release:
+    needs: deb
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb
+      - name: Attach to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --clobber ./*.deb

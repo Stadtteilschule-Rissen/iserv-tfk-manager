@@ -1,0 +1,16 @@
+# iserv-tfk-manager: create the menu entry once (Admins only; adjust under Verwaltung > Navigation).
+# The update.log marker keeps admin changes and deletions; an existing entry for /tfk-manager/ is reused.
+Test "tfkmanager: create menu entry"
+  grep -qx 95tfkmanager_menu /var/lib/iserv/config/update.log
+  ---
+  psql_auto iserv postgres -c "
+      WITH item AS (
+        INSERT INTO config_ui_menu_item (name, icon, icon_set, icon_color, uri, target, active)
+        SELECT 'TFK Manager', 'network-wired', 'fa', 'e6bf25', 'https://$Servername/tfk-manager/', 'iframe', true
+        WHERE NOT EXISTS (SELECT 1 FROM config_ui_menu_item WHERE uri ~ '^https?://[^/]+/tfk-manager/')
+        RETURNING id
+      )
+      INSERT INTO config_ui_menu_item_group (item_id, group_id)
+      SELECT item.id, g.uuid FROM item, idm_group g WHERE g.id = -10001;
+    " &&
+    echo 95tfkmanager_menu >> /var/lib/iserv/config/update.log

@@ -1,0 +1,22 @@
+#!/bin/sh
+set -e
+
+case "$1" in
+    remove|purge)
+        # iservchk (run by the package manager afterwards) then drops the OAuth client.
+        rm -f /var/lib/iserv/auth/clients/tfkmanager.json
+        # Menu entry would point to a dead page; drop it and the marker so a reinstall recreates it.
+        runuser -u postgres -- psql -q -d iserv -c \
+            "DELETE FROM config_ui_menu_item WHERE uri ~ '^https?://[^/]+/tfk-manager/'" >/dev/null 2>&1 || true
+        sed -i '/^95tfkmanager_menu$/d' /var/lib/iserv/config/update.log 2>/dev/null || true
+        ;;
+esac
+
+if [ "$1" = purge ]; then
+    rm -rf /etc/tfkmanager
+    rm -rf /var/lib/iserv-tfk-manager
+    rm -f /var/lib/iserv/auth/credentials/tfkmanager.json /var/lib/iserv/auth/credentials/tfkmanager.php
+    deluser --system --quiet tfkmanager || true
+fi
+
+#DEBHELPER#
