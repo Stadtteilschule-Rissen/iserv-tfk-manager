@@ -1,3 +1,10 @@
+iserv-tfk-manager (1.1.6) stable; urgency=medium
+
+  * hosts-Rechte als Tabellenrechte (SELECT, INSERT) formuliert, damit
+    iservchk/chkdb die Spaltenrechte nicht am Komma-Grant scheitern.
+
+ -- Stadtteilschule Rissen <noreply@campus-rissen.de>  Thu, 17 Dec 2026 23:20:00 +0100
+
 iserv-tfk-manager (1.1.5) stable; urgency=medium
 
   * Leases-Ansicht: statische Leases direkt anlegen, bearbeiten und löschen;

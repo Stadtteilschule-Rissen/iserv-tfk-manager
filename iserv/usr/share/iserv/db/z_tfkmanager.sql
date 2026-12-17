@@ -10,7 +10,6 @@ GRANT SELECT (id, "group", name, deleted) ON idm_group TO tfkmanager;
 GRANT SELECT (user_id, group_id) ON idm_user_group TO tfkmanager;
 
 -- Inventory sync: built-in IServ host/device inventory (name, IP, MAC), also allows creating
--- missing devices from the OPNsense lease list.
-GRANT SELECT (name, ip, mac) ON hosts TO tfkmanager;
-GRANT INSERT (name, ip, mac) ON hosts TO tfkmanager;
+-- missing devices from the OPNsense lease list. Table-level grants keep IServ's chkdb parser happy.
+GRANT SELECT, INSERT ON hosts TO tfkmanager;
 GRANT USAGE ON SEQUENCE hosts_id_seq TO tfkmanager;
