@@ -3,15 +3,15 @@
 TFK Manager als IServ-Anwendung: zeigt und verwaltet statische und dynamische DHCP-Leases
 eines OPNsense-Schulnetzes direkt im Browser unter `https://<iserv>/tfk-manager/`.
 
-Die Oberfläche ist deutschsprachig und spricht direkt mit der OPNsense-Firewall (kein
+Die Oberfläche ist deutschsprachig und spricht direkt mit dem OPNsense-Router (kein
 delegierter Servermodus, kein Webfilter). Ab Version 1.1.0 kann die iPad-App die IServ-Instanz
 zusätzlich über eine Remote-API als Remote-Ausführer nutzen.
 
 ## Funktionen
 
 - **Inventarabgleich:** Inventarliste als CSV (Name; MAC; IP) oder direkt aus dem
-  IServ-Gerätebestand mit den statischen Leases der Firewall vergleichen, Unterschiede prüfen
-  (Neu, Konflikt, Doppelt, Nur auf Firewall, Unverändert) und als Stapel anwenden – mit Probelauf.
+  IServ-Gerätebestand mit den statischen Leases des OPNsense-Routers vergleichen, Unterschiede prüfen
+  (Neu, Konflikt, Doppelt, Nur auf OPNsense-Router, Unverändert) und als Stapel anwenden – mit Probelauf.
   Jeder Vorgang wird einzeln protokolliert, ein Abbruch stoppt zwischen den Vorgängen.
 - **Aktuelle Leases:** statische und dynamische Leases, Export als CSV,
   Umwandlung **dynamisch → statisch** inklusive Konfliktprüfung und Änderungsvorschlägen.
@@ -107,7 +107,7 @@ Die Einstellungen werden von `iservchk` in die nicht-geheime Datei `/etc/tfkmana
 ## Remote-API für die iPad-App
 
 Ab Version 1.1.0 kann die iPad-App die IServ-Instanz als Remote-Ausführer nutzen, wenn die
-OPNsense-Firewall aus dem mobilen Netz nicht direkt erreichbar ist. Die vollständige
+OPNsense-Router aus dem mobilen Netz nicht direkt erreichbar ist. Die vollständige
 Schnittstellenspezifikation für die App-Entwicklung steht in
 [docs/REMOTE_API.md](docs/REMOTE_API.md).
 
@@ -205,7 +205,7 @@ OPNsense an und speichert die Zugangsdaten verschlüsselt für den IServ-Benutze
 `opnsense/disconnect` beendet nur die OPNsense-Sitzung des aktuellen Geräts und behält die
 gespeicherten Zugangsdaten; `opnsense/forget` löscht die gespeicherten Zugangsdaten des
 IServ-Benutzers (auch für die Web-Oberfläche). Die TLS-Prüfung zur OPNsense ist deaktiviert,
-damit selbstsignierte oder abgelaufene Firewall-Zertifikate akzeptiert werden.
+damit selbstsignierte oder abgelaufene OPNsense-Zertifikate akzeptiert werden.
 
 Jedes Gerät hat einen eigenen serverseitigen Zustand, getrennt von der Browser-Sitzung: Die
 OPNsense-Sitzungscookies liegen in einer gerätegebundenen PHP-Session (`TFKREMOTE`, ohne Cookies
@@ -257,12 +257,12 @@ der Systembenutzer.
   Mitglieder der Gruppen `admins` und `domain.admins` (Admins und Domain Admins) sowie
   Mitglieder der in `TfkmanagerAllowedRoles` genannten Rollen.
 - Keine Cloud: der Browser spricht nur mit dem IServ, der Dienst nur mit IServ-Datenbank und
-  OPNsense-Firewall.
+  OPNsense-Router.
 - Die IServ-Datenbank wird ausschließlich lesend und nur über die genannten Spalten gelesen.
 - OPNsense-Zugangsdaten werden pro IServ-Benutzer verschlüsselt lokal gespeichert; „Trennen“
   beendet nur die Sitzung, „Zugangsdaten löschen“ entfernt die gespeicherten Daten.
 - OPNsense-Verbindungen akzeptieren selbstsignierte und abgelaufene TLS-Zertifikate
-  (die Prüfung ist für die Firewall-Verbindung deaktiviert).
+  (die Prüfung ist für die OPNsense-Verbindung deaktiviert).
 - Schreibvorgänge werden vorher geprüft und nie automatisch wiederholt; Änderungen erscheinen
   im Verlauf.
 - Der Dienst läuft mit `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`

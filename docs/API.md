@@ -191,7 +191,7 @@ UTF-8 or Windows-1252 like the native app. →
 ```
 
 - `status` is one of `added` (Neu), `conflict` (Konflikt), `duplicate` (Doppelt),
-  `missing` (Nur auf Firewall), `same` (Unverändert). `matches` lists the conflicting existing
+  `missing` (Nur auf OPNsense-Router), `same` (Unverändert). `matches` lists the conflicting existing
   reservations for `conflict`, otherwise `[]`.
 - `entries` includes the incoming rows plus `missing` existing rows. The frontend sorts by IP
   (`ip` as IPv4), filters by status/search, and lets the user export the visible rows as

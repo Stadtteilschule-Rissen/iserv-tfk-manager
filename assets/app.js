@@ -27,7 +27,7 @@
     added: { label: 'Neu', cls: 'success' },
     conflict: { label: 'Konflikt', cls: 'warning' },
     duplicate: { label: 'Doppelt', cls: 'neutral' },
-    missing: { label: 'Nur auf Firewall', cls: 'danger' },
+    missing: { label: 'Nur auf OPNsense-Router', cls: 'danger' },
     same: { label: 'Unverändert', cls: 'muted' }
   };
   var STATUS_ORDER = ['added', 'conflict', 'duplicate', 'missing', 'same'];
@@ -47,12 +47,12 @@
     {
       id: 'inventory', label: 'Inventarabgleich',
       title: 'Inventarabgleich',
-      desc: 'Inventar-CSV mit den statischen Leases auf der Firewall vergleichen, Unterschiede prüfen und als einen Stapel anwenden.'
+      desc: 'Inventar-CSV mit den statischen Leases auf dem OPNsense-Router vergleichen, Unterschiede prüfen und als einen Stapel anwenden.'
     },
     {
       id: 'leases', label: 'Aktuelle Leases',
       title: 'Aktuelle Leases',
-      desc: 'Was die Firewall gerade vergeben hat: statische und dynamische Leases. Dynamische Leases in statische Leases umwandeln oder beide Listen exportieren.'
+      desc: 'Vom OPNsense-Router ausgelesene DHCP-Leases: statische und dynamische Leases. Dynamische Leases in statische Leases umwandeln oder beide Listen exportieren.'
     },
     {
       id: 'firewall', label: 'Firewall-Log',
@@ -641,7 +641,7 @@
     card.appendChild(el('h1', { class: 'login-title', text: 'Anmeldung bei OPNsense' }));
     if (S.config.opnsense_url) {
       card.appendChild(el('div', { class: 'login-url' },
-        el('span', { class: 'muted', text: 'Firewall:' }),
+        el('span', { class: 'muted', text: 'OPNsense-Router:' }),
         ' ',
         el('span', { class: 'mono', text: S.config.opnsense_url })
       ));
@@ -705,7 +705,7 @@
 
     card.appendChild(el('p', {
       class: 'login-note muted small',
-      text: 'Die Zugangsdaten werden verschlüsselt für dieses IServ-Konto gespeichert und für die automatische Anmeldung an der OPNsense-Firewall verwendet.'
+      text: 'Die Zugangsdaten werden verschlüsselt für dieses IServ-Konto gespeichert und für die automatische Anmeldung am OPNsense-Router verwendet.'
     }));
 
     appEl.appendChild(el('div', { class: 'login-screen' }, card));
@@ -762,7 +762,7 @@
       S.login.retry = false;
     } else {
       if (!S.login.username && S.opnsense.username) S.login.username = String(S.opnsense.username);
-      S.login.error = res.error || 'Verbindung zur OPNsense-Firewall fehlgeschlagen.';
+      S.login.error = res.error || 'Verbindung zum OPNsense-Router fehlgeschlagen.';
       S.login.retry = true;
     }
     if (S.screen === 'login' && !S.connected) {
@@ -1614,7 +1614,7 @@
         S.leases.poolEditDirty = true;
       });
       inputs.push({ start: startInp, end: endInp });
-      var db = mkButton('Von Firewall erkennen', { cls: 'secondary small' });
+      var db = mkButton('Vom OPNsense-Router erkennen', { cls: 'secondary small' });
       db.addEventListener('click', guard(function () { return doDetect(i); }));
       detectBtns.push(db);
       rangesGrid.appendChild(el('div', { class: 'range-row' },
@@ -2851,7 +2851,7 @@
       return refreshExistingReservations(S.inv.network);
     }));
     var exCard = el('section', { class: 'card source-card' },
-      el('div', { class: 'card-head' }, el('h2', { class: 'card-title', text: 'Statische Leases auf der Firewall' })),
+      el('div', { class: 'card-head' }, el('h2', { class: 'card-title', text: 'Statische Leases auf dem OPNsense-Router' })),
       exCaption,
       el('div', { class: 'card-actions' }, refreshBtn)
     );
@@ -3862,8 +3862,8 @@
       var local = scansAll(sl.log);
       var ph = local ? 'Geladene Zeilen filtern' : 'Suchbegriff';
       var tt = local
-        ? 'Die Suche in diesem Log auf der Firewall dauert zu lange, daher wird nur die geladene Seite gefiltert.'
-        : 'Wird beim Laden des Logs auf der Firewall gesucht.';
+        ? 'Die Suche in diesem Log auf dem OPNsense-Router dauert zu lange, daher wird nur die geladene Seite gefiltert.'
+        : 'Wird beim Laden des Logs auf dem OPNsense-Router gesucht.';
       if (searchInput.placeholder !== ph) searchInput.placeholder = ph;
       if (searchInput.title !== tt) searchInput.title = tt;
       autoCheck.checked = !!sl.auto;

@@ -187,7 +187,7 @@ function api_status_labels(): array
         'added' => 'Neu',
         'conflict' => 'Konflikt',
         'duplicate' => 'Doppelt',
-        'missing' => 'Nur auf Firewall',
+        'missing' => 'Nur auf OPNsense-Router',
         'same' => 'Unverändert',
         'incoming' => 'Eingehend',
         'existing' => 'Vorhanden',
