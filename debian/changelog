@@ -1,3 +1,10 @@
+iserv-tfk-manager (1.1.7) stable; urgency=medium
+
+  * Die zusätzliche Stapeloption "In IServ anlegen" bleibt auf die Weboberfläche
+    beschränkt; die Remote-API behält ihre bisherigen Aktionsnamen.
+
+ -- Stadtteilschule Rissen <noreply@campus-rissen.de>  Thu, 17 Dec 2026 23:30:00 +0100
+
 iserv-tfk-manager (1.1.6) stable; urgency=medium
 
   * hosts-Rechte als Tabellenrechte (SELECT, INSERT) formuliert, damit

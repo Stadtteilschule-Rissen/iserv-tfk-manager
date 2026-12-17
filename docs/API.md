@@ -236,7 +236,9 @@ and stores them in the session. Response:
   blocker rows; show them in red:
   „Auswählen dieser Aktualisierung löscht auch <name> · <ip> · <mac>“.
 - `selected` defaults: adds true, updates true when `blockers` is empty, deletes false, blocked
-  updates false.
+  updates false. For rows with status `missing` (only on the OPNsense router), the browser
+  response additionally offers `verb:"iserv_add"` / `In IServ anlegen` (selected false) to create
+  the device in the IServ `hosts` inventory. The remote API keeps only add/update/delete.
 - `description` examples: `Hinzufügen pc-1 · 10.6.1.5 · AA:...`,
   `Aktualisieren alt · 10.0.0.5 · AA:... → neu · 10.0.0.6 · BB:...`, `Löschen pc-2 · ...`.
 - When there are no choices, the response still has `ok:true, choices:[]`; the frontend shows

@@ -12,8 +12,12 @@ zusätzlich über eine Remote-API als Remote-Ausführer nutzen.
 - **Inventarabgleich:** Inventarliste als CSV (Name; MAC; IP) oder direkt aus dem
   IServ-Gerätebestand mit den statischen Leases des OPNsense-Routers vergleichen, Unterschiede prüfen
   (Neu, Konflikt, Doppelt, Nur auf OPNsense-Router, Unverändert) und als Stapel anwenden – mit Probelauf.
+  Leases, die nur auf dem OPNsense-Router liegen, können dabei auch in den IServ-Gerätebestand
+  übernommen werden.
   Jeder Vorgang wird einzeln protokolliert, ein Abbruch stoppt zwischen den Vorgängen.
-- **Aktuelle Leases:** statische und dynamische Leases, Export als CSV,
+- **Aktuelle Leases:** statische Leases direkt anlegen, bearbeiten oder löschen
+  (Konflikte mit Vorschlägen für freie IP/Hostname auflösen), dynamische Leases in statische
+  umwandeln, Export als CSV,
   Umwandlung **dynamisch → statisch** inklusive Konfliktprüfung und Änderungsvorschlägen.
 - **Adressbereiche und Auslastung:** belegte, statische, dynamische und freie Adressen je Netz,
   Fehlvergaben, Höchststand mit Datum, Erkennen der DHCP-Bereiche aus OPNsense und CSV-Export

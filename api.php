@@ -706,25 +706,27 @@ function api_dispatch(string $path, array $body, array $cfg, int $uid): array
                 ];
                 $counts[$verb] = ($counts[$verb] ?? 0) + 1;
             }
-            $nextChoiceId = 0;
-            foreach ($choices as $choice) {
-                $nextChoiceId = max($nextChoiceId, (int)$choice['id'] + 1);
-            }
-            foreach ($compare['entries'] as $entry) {
-                if (($entry['status'] ?? '') !== 'missing' || !is_array($entry['lease'] ?? null)) {
-                    continue;
+            if (empty($_SESSION['remote_device'])) {
+                $nextChoiceId = 0;
+                foreach ($choices as $choice) {
+                    $nextChoiceId = max($nextChoiceId, (int)$choice['id'] + 1);
                 }
-                $choices[] = [
-                    'id' => $nextChoiceId++,
-                    'verb' => 'iserv_add',
-                    'verb_label' => $verbLabels['iserv_add'],
-                    'lease' => $entry['lease'],
-                    'old' => null,
-                    'blockers' => [],
-                    'selected' => false,
-                    'blocked' => false,
-                    'description' => leases_describe('iserv_add', $entry['lease'], null),
-                ];
+                foreach ($compare['entries'] as $entry) {
+                    if (($entry['status'] ?? '') !== 'missing' || !is_array($entry['lease'] ?? null)) {
+                        continue;
+                    }
+                    $choices[] = [
+                        'id' => $nextChoiceId++,
+                        'verb' => 'iserv_add',
+                        'verb_label' => $verbLabels['iserv_add'],
+                        'lease' => $entry['lease'],
+                        'old' => null,
+                        'blockers' => [],
+                        'selected' => false,
+                        'blocked' => false,
+                        'description' => leases_describe('iserv_add', $entry['lease'], null),
+                    ];
+                }
             }
             $scope = api_batch_scope();
             $store = api_batch_store_read($scope);
