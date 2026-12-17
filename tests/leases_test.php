@@ -1118,6 +1118,60 @@ function leases_test_pool_save_ranges(): void
     assert($cleared['state']['pools'][2]['peak'] === 0 && $cleared['state']['pools'][2]['peak_at'] === '');
 }
 
+function leases_test_static_edit_and_iserv_choice(): void
+{
+    $vlans = leases_test_vlans();
+    $old = ['name' => 'Tablet', 'ip' => '10.7.1.7', 'mac' => '02:11:22:33:44:55'];
+    $snap = leases_test_snapshot([[$old], [], []]);
+
+    // Editing an existing static lease: the original row is ignored for conflict checks.
+    $d = leases_test_draft(0, 'Tablet-Neu', '10.7.1.8', '02:11:22:33:44:66');
+    $d['original'] = $old;
+    $r = leases_move_review($d, $snap, $vlans);
+    assert($r['ip'] === null && $r['name'] === null && $r['mac'] === null && $r['exists'] === null);
+    assert($r['lease_valid'] === true && $r['update']['ok'] === true);
+    assert(str_contains($r['update']['description'], 'Aktualisiert Tablet-Neu · 10.7.1.8 · 02:11:22:33:44:66'));
+    $p = leases_move_prepare($d, 'update', $snap, $vlans, $old);
+    assert($p['ok'] === true && $p['path'] === 'update_static_lease');
+    assert($p['body'] === [
+        'if' => 'lan',
+        'hostname' => 'Tablet-Neu',
+        'ip' => '10.7.1.8',
+        'mac' => '02:11:22:33:44:66',
+        'oldmac' => '02:11:22:33:44:55',
+    ]);
+
+    // Stale original and conflicts with another lease block the update.
+    $missing = ['name' => 'Weg', 'ip' => '10.7.1.99', 'mac' => '02:00:00:00:00:99'];
+    $dMissing = $d;
+    $dMissing['original'] = $missing;
+    assert(leases_move_review($dMissing, $snap, $vlans)['update']['ok'] === false);
+    assert(leases_move_prepare($dMissing, 'update', $snap, $vlans, $missing)['ok'] === false);
+    $other = ['name' => 'Andere', 'ip' => '10.7.1.8', 'mac' => '02:00:00:00:00:88'];
+    $conflict = leases_move_review($d, leases_test_snapshot([[$old, $other], [], []]), $vlans);
+    assert($conflict['lease_valid'] === true && $conflict['update']['ok'] === false);
+    assert($conflict['update']['error'] === 'Ein anderes statisches Lease verwendet einen ausgewählten Wert.');
+    assert($conflict['free_ip'] === '10.7.1.2');
+
+    // Deleting an existing static lease requires a fresh matching original.
+    $del = leases_move_prepare(leases_test_draft(0), 'delete', $snap, $vlans, $old);
+    assert($del['ok'] === true && $del['path'] === 'del_static_lease');
+    assert($del['body'] === ['if' => 'lan', 'ip' => '10.7.1.7', 'mac' => '02:11:22:33:44:55']);
+    assert(str_starts_with($del['description'], 'Gelöscht Tablet'));
+    assert(leases_move_prepare(leases_test_draft(0), 'delete', $snap, $vlans, $missing)['ok'] === false);
+
+    // iserv_add is kept separate from OPNsense reservation simulation and runs before deletes.
+    $choices = [
+        ['id' => 0, 'verb' => 'iserv_add', 'lease' => $old, 'blockers' => []],
+        ['id' => 1, 'verb' => 'delete', 'lease' => $old, 'blockers' => []],
+    ];
+    $ops = leases_batch_ops($choices, [0, 1]);
+    assert(array_column($ops, 'verb') === ['iserv_add', 'delete']);
+    assert(leases_batch_validate($ops, [$old]) === null);
+    assert(leases_reservations_check(leases_reservations_state([$old]), $ops[0]) === null);
+    assert(leases_op_description($ops[0]) === 'In IServ anlegen Tablet · 10.7.1.7 · 02:11:22:33:44:55');
+}
+
 // ---------------------------------------------------------------------------
 // Run all
 // ---------------------------------------------------------------------------
@@ -1134,3 +1188,4 @@ leases_test_batch_validate_and_simulation();
 leases_test_pool_usage();
 leases_test_pool_state_and_update();
 leases_test_pool_save_ranges();
+leases_test_static_edit_and_iserv_choice();

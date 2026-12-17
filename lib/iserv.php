@@ -32,6 +32,84 @@ if (!function_exists('tfk_db')) {
     }
 }
 
+/** Writable peer-auth connection for IServ host inventory updates (separate from the read-only connection). */
+if (!function_exists('tfk_db_write')) {
+    function tfk_db_write(array $cfg): PDO
+    {
+        static $pdo = null;
+        if ($pdo instanceof PDO) {
+            return $pdo;
+        }
+        $host = getenv('TFK_DB_HOST');
+        if ($host === false || $host === '') {
+            $host = '/run/postgresql';
+        }
+        $name = getenv('TFK_DB_NAME');
+        if ($name === false || $name === '') {
+            $name = 'iserv';
+        }
+        $user = (string)($cfg['db_user'] ?? (getenv('TFK_DB_USER') ?: 'tfkmanager'));
+        if ($user === '') {
+            $user = 'tfkmanager';
+        }
+        $dsn = "pgsql:host={$host};dbname={$name};options='-c statement_timeout=5000'";
+        return $pdo = new PDO($dsn, $user, null, [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        ]);
+    }
+}
+
+/** Validate and normalise a lease for creation in the IServ hosts table. */
+function iserv_host_normalize_lease(array $lease): array
+{
+    $name = trim((string)($lease['name'] ?? ''));
+    $ip = trim((string)($lease['ip'] ?? ''));
+    $mac = strtolower(str_replace('-', ':', trim((string)($lease['mac'] ?? ''))));
+    if ($name === '') {
+        return ['ok' => false, 'error' => 'Hostname fehlt für IServ.', 'lease' => null];
+    }
+    if (preg_match('/^[A-Za-z](?:[A-Za-z0-9-]*[A-Za-z0-9])?\z/', $name) !== 1) {
+        return ['ok' => false, 'error' => 'Hostname „' . $name . '“ ist für IServ ungültig (Buchstaben, Ziffern, Bindestrich; muss mit Buchstabe beginnen).', 'lease' => null];
+    }
+    if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
+        return ['ok' => false, 'error' => 'Ungültige IPv4-Adresse für IServ: ' . $ip, 'lease' => null];
+    }
+    if (preg_match('/^[0-9a-f]{2}(?::[0-9a-f]{2}){5}\z/', $mac) !== 1) {
+        return ['ok' => false, 'error' => 'Ungültige MAC-Adresse für IServ: ' . $mac, 'lease' => null];
+    }
+    return ['ok' => true, 'error' => '', 'lease' => ['name' => $name, 'ip' => $ip, 'mac' => $mac]];
+}
+
+/** Insert a host into the IServ inventory; throws RuntimeException with a German message on failure. */
+function iserv_host_add(PDO $db, array $lease): void
+{
+    $norm = iserv_host_normalize_lease($lease);
+    if (empty($norm['ok'])) {
+        throw new RuntimeException((string)$norm['error']);
+    }
+    $l = $norm['lease'];
+    try {
+        $st = $db->prepare('INSERT INTO hosts (name, ip, mac) VALUES (?, ?, ?)');
+        $st->execute([$l['name'], $l['ip'], $l['mac']]);
+    } catch (PDOException $e) {
+        $msg = $e->getMessage();
+        if (str_contains($msg, 'hosts_lower_name_key') || str_contains($msg, 'hosts_name_key')) {
+            throw new RuntimeException('In IServ existiert bereits ein Gerät mit Hostname „' . $l['name'] . '“.');
+        }
+        if (str_contains($msg, 'hosts_ip_key')) {
+            throw new RuntimeException('In IServ existiert bereits ein Gerät mit IP-Adresse ' . $l['ip'] . '.');
+        }
+        if (str_contains($msg, 'hosts_mac_key')) {
+            throw new RuntimeException('In IServ existiert bereits ein Gerät mit MAC-Adresse ' . $l['mac'] . '.');
+        }
+        if (str_contains($msg, 'hosts_check') || str_contains($msg, 'hosts_mac_check')) {
+            throw new RuntimeException('IServ lehnte Hostname oder MAC-Adresse als ungültig ab.');
+        }
+        throw new RuntimeException('IServ-Gerät konnte nicht angelegt werden: ' . $msg);
+    }
+}
+
 function iserv_lower_list(array $items): array
 {
     $out = [];

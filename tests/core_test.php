@@ -173,6 +173,14 @@ try {
 }
 assert($tamperFailed);
 
+// --- IServ host validation for reverse inventory sync -----------------------
+$h = iserv_host_normalize_lease(['name' => 'iPad-98', 'ip' => '10.6.1.20', 'mac' => 'AA-BB-CC-DD-EE-FF']);
+assert($h['ok'] === true && $h['lease'] === ['name' => 'iPad-98', 'ip' => '10.6.1.20', 'mac' => 'aa:bb:cc:dd:ee:ff']);
+assert(iserv_host_normalize_lease(['name' => '', 'ip' => '10.6.1.20', 'mac' => 'aa:bb:cc:dd:ee:ff'])['ok'] === false);
+assert(iserv_host_normalize_lease(['name' => 'bad_name', 'ip' => '10.6.1.20', 'mac' => 'aa:bb:cc:dd:ee:ff'])['ok'] === false);
+assert(iserv_host_normalize_lease(['name' => 'pc-1', 'ip' => '999.1.1.1', 'mac' => 'aa:bb:cc:dd:ee:ff'])['ok'] === false);
+assert(iserv_host_normalize_lease(['name' => 'pc-1', 'ip' => '10.6.1.20', 'mac' => 'bad'])['ok'] === false);
+
 // --- Shared state ------------------------------------------------------------
 assert(state_read_json('missing.json', ['d' => 1]) === ['d' => 1]);
 state_write_json('pools.json', ['since' => '2026-12-17 14:00', 'pools' => [['start' => '10.0.0.1', 'end' => '10.0.0.9', 'peak' => 3, 'peak_at' => '2026-12-17 14:00']]]);

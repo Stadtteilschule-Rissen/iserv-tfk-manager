@@ -31,7 +31,7 @@
     same: { label: 'Unverändert', cls: 'muted' }
   };
   var STATUS_ORDER = ['added', 'conflict', 'duplicate', 'missing', 'same'];
-  var VERBS = { add: 'Hinzufügen', update: 'Aktualisieren', delete: 'Löschen' };
+  var VERBS = { add: 'Hinzufügen', update: 'Aktualisieren', delete: 'Löschen', iserv_add: 'In IServ anlegen' };
   var SERVICE_ACTIONS = { start: 'Starten', restart: 'Neustarten', stop: 'Stoppen' };
   var CONFIDENCE_LABELS = { high: 'hoch', medium: 'mittel', low: 'niedrig' };
   var FIREWALL_LIMIT = 500;
@@ -1959,7 +1959,10 @@
     var errorSlot = el('div');
     var selectArea = el('div', { class: 'select-groups' });
     var groupBtns = {};
-    ['add', 'update', 'delete'].forEach(function (verb) {
+    var batchVerbs = ['add', 'update', 'delete', 'iserv_add'].filter(function (verb) {
+      return st.choices.some(function (c) { return c.verb === verb; });
+    });
+    batchVerbs.forEach(function (verb) {
       var allBtn = mkButton('Alle ' + VERBS[verb] + ' auswählen', { cls: 'secondary small' });
       var noneBtn = mkButton('Alle ' + VERBS[verb] + ' abwählen', { cls: 'secondary small' });
       allBtn.addEventListener('click', guard(function () { setGroupSelection(verb, true); }));
@@ -2064,7 +2067,7 @@
         ref.cb.checked = !!ref.choice.selected;
         ref.cb.disabled = locked;
       });
-      ['add', 'update', 'delete'].forEach(function (verb) {
+      batchVerbs.forEach(function (verb) {
         var count = 0;
         st.choices.forEach(function (c) {
           if (c.verb === verb && c.blockers.length === 0) count++;
@@ -2078,7 +2081,8 @@
       confirmCb.checked = st.confirmed;
       confirmCb.disabled = locked;
       confirmWrap.hidden = st.dryRun;
-      targetLine.textContent = 'Ziel: ' + (S.config.opnsense_url || '') + ' · ' + st.label;
+      var hasIservChoice = st.choices.some(function (c) { return c.verb === 'iserv_add'; });
+      targetLine.textContent = 'Ziel: ' + (S.config.opnsense_url || '') + (hasIservChoice ? ' / IServ' : '') + ' · ' + st.label;
 
       var selectedCount = selectedChoiceIds(st).length;
       var primaryLabel = st.dryRun ? 'Probelauf starten' : 'Ausgewählte Änderungen anwenden';
@@ -2284,7 +2288,7 @@
   }
 
   function moveDraftBody(draft) {
-    return {
+    var body = {
       network: draft.network,
       name: draft.name,
       ip: draft.ip,
@@ -2292,17 +2296,38 @@
       update_ip: !!draft.update_ip,
       update_mac: !!draft.update_mac
     };
+    if (draft.original) {
+      body.original = {
+        name: String(draft.original.name || ''),
+        ip: String(draft.original.ip || ''),
+        mac: String(draft.original.mac || '')
+      };
+    }
+    return body;
   }
 
-  function openMoveModal(row, network) {
+  function openLeaseModal(opts) {
+    opts = opts || {};
+    var mode = opts.mode === 'edit' ? 'edit' : (opts.mode === 'create' ? 'create' : 'move');
+    var network = opts.network;
+    var row = opts.lease || {};
     var vl = vlans()[network] || { label: 'VLAN ' + (network + 1) };
+    var rowName = row.name !== null && row.name !== undefined ? String(row.name) : '';
+    var rowIp = row.ip !== null && row.ip !== undefined ? String(row.ip) : '';
+    var rowMac = row.mac !== null && row.mac !== undefined ? String(row.mac) : '';
     var draft = {
       network: network,
-      name: row.name !== null && row.name !== undefined ? String(row.name) : '',
-      ip: row.ip !== null && row.ip !== undefined ? String(row.ip) : '',
-      mac: row.mac !== null && row.mac !== undefined ? String(row.mac) : '',
+      name: mode === 'create' ? '' : rowName,
+      ip: mode === 'create' ? '' : rowIp,
+      mac: mode === 'create' ? '' : rowMac,
       update_ip: true,
-      update_mac: true
+      update_mac: true,
+      original: mode === 'edit' ? { name: rowName, ip: rowIp, mac: rowMac } : null
+    };
+    var titles = {
+      move: 'Dynamisches Lease zu statisch verschieben',
+      create: 'Neues statisches Lease anlegen',
+      edit: 'Statisches Lease bearbeiten'
     };
     var st = {
       draft: draft, report: null, loadingReview: false, reviewSeq: 0, reviewError: '',
@@ -2310,13 +2335,13 @@
       closed: false, cancelToast: false, modal: null
     };
     var m = openModal({
-      title: 'Dynamisches Lease zu statisch verschieben',
+      title: titles[mode] + ' · ' + vl.label,
       canClose: function () { return !st.applying; },
       onClose: function () {
         st.closed = true;
         if (st.debounceTimer) { clearTimeout(st.debounceTimer); st.debounceTimer = null; }
         st.reviewSeq++;
-        if (st.cancelToast) toast('Verschieben abgebrochen.', 'info');
+        if (st.cancelToast) toast((mode === 'move' ? 'Verschieben' : 'Bearbeiten') + ' abgebrochen.', 'info');
       }
     });
     st.modal = m;
@@ -2326,14 +2351,20 @@
     nameInput.value = draft.name;
     var ipInput = el('input', { class: 'input full mono', type: 'text', id: 'move-ip', autocomplete: 'off', spellcheck: 'false' });
     ipInput.value = draft.ip;
-    var top = el('div', { class: 'move-meta' },
-      el('strong', { text: vl.label }),
-      el('span', { class: 'mono muted', text: draft.mac })
-    );
+    var macInput = null;
+    var top = el('div', { class: 'move-meta' }, el('strong', { text: vl.label }));
+    if (mode === 'move') {
+      top.appendChild(el('span', { class: 'mono muted', text: draft.mac }));
+    }
     var fields = el('div', { class: 'field-grid' },
       el('div', { class: 'field' }, el('label', { for: 'move-name', text: 'Hostname' }), nameInput),
       el('div', { class: 'field' }, el('label', { for: 'move-ip', text: 'IPv4-Adresse' }), ipInput)
     );
+    if (mode !== 'move') {
+      macInput = el('input', { class: 'input full mono', type: 'text', id: 'move-mac', autocomplete: 'off', spellcheck: 'false' });
+      macInput.value = draft.mac;
+      fields.appendChild(el('div', { class: 'field' }, el('label', { for: 'move-mac', text: 'MAC-Adresse' }), macInput));
+    }
     var reviewSlot = el('div', { class: 'move-review' });
     m.body.append(errorSlot, top, fields, reviewSlot);
 
@@ -2342,8 +2373,10 @@
       st.cancelToast = true;
       closeModal();
     });
-    var footMove = mkButton('Zu Statik verschieben', { cls: 'primary' });
-    footMove.addEventListener('click', guard(function () { return applyMove('add'); }));
+    var primaryLabel = mode === 'edit' ? 'Lease aktualisieren' : (mode === 'create' ? 'Lease anlegen' : 'Zu Statik verschieben');
+    var primaryAction = mode === 'edit' ? 'update' : 'add';
+    var footMove = mkButton(primaryLabel, { cls: 'primary' });
+    footMove.addEventListener('click', guard(function () { return applyMove(primaryAction); }));
     m.foot.append(footCancel, footMove);
 
     function triggerReview(immediate) {
@@ -2418,13 +2451,20 @@
       draft.ip = ipInput.value;
       triggerReview(false);
     }
+    function onMacInput() {
+      if (st.applying || !macInput) return;
+      draft.mac = macInput.value;
+      triggerReview(false);
+    }
     nameInput.addEventListener('input', onDraftInput);
     ipInput.addEventListener('input', onDraftInput);
+    if (macInput) macInput.addEventListener('input', onMacInput);
 
     function sync() {
       if (st.closed) return;
       nameInput.disabled = st.applying;
       ipInput.disabled = st.applying;
+      if (macInput) macInput.disabled = st.applying;
       setBanner(errorSlot, st.error, 'danger');
       clear(reviewSlot);
       if (st.reviewError) reviewSlot.appendChild(banner(st.reviewError, 'danger'));
@@ -2472,7 +2512,7 @@
           }
           reviewSlot.appendChild(sugg);
         }
-        if (r.target && r.target_on_network) {
+        if (mode !== 'edit' && r.target && r.target_on_network) {
           var target = r.target;
           var block = el('div', { class: 'target-block' });
           block.appendChild(el('div', {
@@ -2506,12 +2546,19 @@
           } else {
             block.appendChild(el('div', { class: 'plan-line text-danger', text: upd.error || 'Aktualisierung nicht möglich.' }));
           }
-          var updBtn = mkButton('Statischen Eintrag aktualisieren', { cls: 'primary' });
+          var updBtn = mkButton('Bestehendes Lease aktualisieren', { cls: 'primary' });
           setBtnState(updBtn, !(upd.ok && !st.loadingReview), st.applying && st.applyAction === 'update');
           updBtn.disabled = !(upd.ok && !st.loadingReview) || st.applying;
           updBtn.addEventListener('click', guard(function () { return applyMove('update'); }));
           block.appendChild(el('div', { class: 'target-actions' }, updBtn));
           reviewSlot.appendChild(block);
+        }
+        if (mode === 'edit' && r.update) {
+          if (r.update.ok) {
+            reviewSlot.appendChild(el('div', { class: 'plan-line', text: r.update.description || '' }));
+          } else if (!st.loadingReview) {
+            reviewSlot.appendChild(el('div', { class: 'plan-line text-danger', text: r.update.error || 'Aktualisierung nicht möglich.' }));
+          }
         }
         if (r.lease_error) {
           reviewSlot.appendChild(el('div', { class: 'text-danger lease-error', text: String(r.lease_error) }));
@@ -2523,14 +2570,76 @@
         reviewSlot.appendChild(el('div', { class: 'muted small', text: 'Prüfe…' }));
       }
       footCancel.disabled = st.applying;
-      var canAdd = !!(r && r.add && r.add.ok && !r.target && !st.loadingReview && !st.applying);
-      setBtnState(footMove, !canAdd, st.applying && st.applyAction === 'add');
-      footMove.disabled = !canAdd || st.applying;
+      var canPrimary;
+      if (mode === 'edit') {
+        canPrimary = !!(r && r.update && r.update.ok && !st.loadingReview && !st.applying);
+        setBtnState(footMove, !canPrimary, st.applying && st.applyAction === 'update');
+      } else {
+        canPrimary = !!(r && r.add && r.add.ok && !r.target && !st.loadingReview && !st.applying);
+        setBtnState(footMove, !canPrimary, st.applying && st.applyAction === 'add');
+      }
+      footMove.disabled = !canPrimary || st.applying;
       m.closeBtn.disabled = st.applying;
     }
 
     sync();
     triggerReview(true);
+  }
+
+  function openMoveModal(row, network) {
+    openLeaseModal({ mode: 'move', network: network, lease: row });
+  }
+
+  function openDeleteLeaseModal(network, lease) {
+    var vl = vlans()[network] || { label: 'VLAN ' + (network + 1) };
+    var st = { applying: false, error: '', closed: false };
+    var m = openModal({
+      title: 'Statisches Lease löschen · ' + vl.label,
+      canClose: function () { return !st.applying; },
+      onClose: function () { st.closed = true; }
+    });
+    var errorSlot = el('div');
+    var cancelBtn = button('Abbrechen', 'secondary', function () { if (!st.applying) closeModal(); });
+    var delBtn = mkButton('Lease löschen', { cls: 'danger' });
+    m.body.append(
+      errorSlot,
+      el('p', { class: 'hint', text: 'Dieses statische Lease auf dem OPNsense-Router wirklich löschen?' }),
+      el('div', { class: 'lease-line' },
+        el('strong', { text: leaseLabel(lease) }),
+        el('div', { class: 'mono', text: leaseIp(lease) + '   ' + leaseMac(lease) })
+      )
+    );
+    m.foot.append(cancelBtn, delBtn);
+    function sync() {
+      setBanner(errorSlot, st.error, 'danger');
+      setBtnState(cancelBtn, st.applying, false);
+      setBtnState(delBtn, st.applying, st.applying);
+    }
+    delBtn.addEventListener('click', guard(async function () {
+      if (st.applying) return;
+      st.applying = true;
+      st.error = '';
+      sync();
+      var original = {
+        name: lease.name !== null && lease.name !== undefined ? String(lease.name) : '',
+        ip: lease.ip !== null && lease.ip !== undefined ? String(lease.ip) : '',
+        mac: lease.mac !== null && lease.mac !== undefined ? String(lease.mac) : ''
+      };
+      var res = await api('leases/move/apply', { network: network, name: original.name, ip: original.ip, mac: original.mac, original: original, action: 'delete' });
+      if (st.closed) { st.applying = false; return; }
+      st.applying = false;
+      if (res.ok) {
+        toast(res.description ? ('OK · ' + res.description) : 'Lease gelöscht.', 'success');
+        closeModal(true);
+        fire(refreshLeases());
+        return;
+      }
+      if (!S.connected) return;
+      st.error = res.error || 'Löschen fehlgeschlagen.';
+      sync();
+      fire(refreshLeases());
+    }));
+    sync();
   }
 
   function mountLeases(content, headerActions) {
@@ -2574,6 +2683,13 @@
     ));
     var staticTabs = el('div', { class: 'tabs vlan-tabs', role: 'tablist', 'aria-label': 'VLAN statische Leases' });
     var staticExportWrap = el('div', { class: 'toolbar wrap' });
+    var newLeaseBtn = mkButton('Neues Lease', { cls: 'primary small' });
+    newLeaseBtn.addEventListener('click', guard(function () {
+      var net = S.leases.activeVlanTab;
+      if (net < 0 || net >= Math.max(1, vlans().length)) net = 0;
+      openLeaseModal({ mode: 'create', network: net });
+    }));
+    staticExportWrap.appendChild(newLeaseBtn);
     var staticExportBtns = [];
     vlans().forEach(function (v, i) {
       var tb = el('button', { type: 'button', class: 'tab', text: v.label, role: 'tab' });
@@ -2654,16 +2770,23 @@
         stab.appendChild(el('thead', null, el('tr', null,
           el('th', { text: 'Hostname' }),
           el('th', { text: 'IP-Adresse' }),
-          el('th', { text: 'MAC-Adresse' })
+          el('th', { text: 'MAC-Adresse' }),
+          el('th', { text: 'Aktion' })
         )));
         var stb = el('tbody');
         rows.forEach(function (l) {
           var host = l && (l.lease_label !== null && l.lease_label !== undefined ? l.lease_label : (l.label !== null && l.label !== undefined ? l.label : l.name));
           var hostText = host !== null && host !== undefined && host !== '' ? String(host) : '(kein Hostname)';
+          var leaseRow = { name: l && l.name !== null && l.name !== undefined ? String(l.name) : '', ip: l && l.ip !== null && l.ip !== undefined ? String(l.ip) : '', mac: l && l.mac !== null && l.mac !== undefined ? String(l.mac) : '' };
+          var rowActions = el('td', { class: 'row-actions' },
+            button('Bearbeiten', 'secondary small', function () { openLeaseModal({ mode: 'edit', network: activeTab, lease: leaseRow }); }),
+            button('Löschen', 'danger small', function () { openDeleteLeaseModal(activeTab, leaseRow); })
+          );
           stb.appendChild(el('tr', null,
             el('td', { text: hostText }),
-            el('td', { class: 'mono', text: l && l.ip !== null && l.ip !== undefined ? String(l.ip) : '' }),
-            el('td', { class: 'mono', text: l && l.mac !== null && l.mac !== undefined ? String(l.mac) : '' })
+            el('td', { class: 'mono', text: leaseRow.ip }),
+            el('td', { class: 'mono', text: leaseRow.mac }),
+            rowActions
           ));
         });
         stab.appendChild(stb);

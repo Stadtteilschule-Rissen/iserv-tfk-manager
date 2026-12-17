@@ -197,6 +197,14 @@ function api_status_labels(): array
 function api_draft_from_body(array $body, array $vlans): array
 {
     [$network] = api_network_index($vlans, $body['network'] ?? null);
+    $original = null;
+    if (isset($body['original']) && is_array($body['original'])) {
+        $original = [
+            'name' => (string)($body['original']['name'] ?? ''),
+            'ip' => (string)($body['original']['ip'] ?? ''),
+            'mac' => (string)($body['original']['mac'] ?? ''),
+        ];
+    }
     return [
         'network' => $network,
         'name' => (string)($body['name'] ?? ''),
@@ -204,6 +212,7 @@ function api_draft_from_body(array $body, array $vlans): array
         'mac' => (string)($body['mac'] ?? ''),
         'update_ip' => array_key_exists('update_ip', $body) ? (bool)$body['update_ip'] : true,
         'update_mac' => array_key_exists('update_mac', $body) ? (bool)$body['update_mac'] : true,
+        'original' => $original,
     ];
 }
 
@@ -405,6 +414,22 @@ function api_batch_next_step(array $cfg, int $uid, array $vlans): array
         $ex['cursor'] = $idx + 1;
         $ex['log'][] = $line;
         $outcome = 'skipped';
+    } elseif ((string)($op['verb'] ?? '') === 'iserv_add') {
+        $lease = is_array($op['lease'] ?? null) ? $op['lease'] : [];
+        try {
+            iserv_host_add(tfk_db_write($cfg), $lease);
+            $line = 'OK · ' . $desc;
+            $ex['outcomes'][] = ['index' => $idx, 'status' => 'ok'];
+            $ex['cursor'] = $idx + 1;
+            $ex['log'][] = $line;
+            $outcome = 'ok';
+        } catch (Throwable $e) {
+            $line = 'Abgelehnt · ' . $desc . ': ' . $e->getMessage();
+            $ex['outcomes'][] = ['index' => $idx, 'status' => 'rejected'];
+            $ex['cursor'] = $idx + 1;
+            $ex['log'][] = $line;
+            $outcome = 'rejected';
+        }
     } else {
         $change = leases_batch_change($op, (int)$ex['network'], $vlans);
         if (($change['description'] ?? '') !== '') {
@@ -662,7 +687,7 @@ function api_dispatch(string $path, array $body, array $cfg, int $uid): array
             $existing = $snapshot['managed'][$network] ?? [];
             $compare = leases_compare($incoming['rows'], $existing);
             $rawChoices = leases_batch_choices($compare['entries']);
-            $verbLabels = ['add' => 'Hinzufügen', 'update' => 'Aktualisieren', 'delete' => 'Löschen'];
+            $verbLabels = ['add' => 'Hinzufügen', 'update' => 'Aktualisieren', 'delete' => 'Löschen', 'iserv_add' => 'In IServ anlegen'];
             $choices = [];
             $counts = ['add' => 0, 'update' => 0, 'delete' => 0];
             foreach ($rawChoices as $c) {
@@ -680,6 +705,26 @@ function api_dispatch(string $path, array $body, array $cfg, int $uid): array
                     'description' => (string)($c['description'] ?? ''),
                 ];
                 $counts[$verb] = ($counts[$verb] ?? 0) + 1;
+            }
+            $nextChoiceId = 0;
+            foreach ($choices as $choice) {
+                $nextChoiceId = max($nextChoiceId, (int)$choice['id'] + 1);
+            }
+            foreach ($compare['entries'] as $entry) {
+                if (($entry['status'] ?? '') !== 'missing' || !is_array($entry['lease'] ?? null)) {
+                    continue;
+                }
+                $choices[] = [
+                    'id' => $nextChoiceId++,
+                    'verb' => 'iserv_add',
+                    'verb_label' => $verbLabels['iserv_add'],
+                    'lease' => $entry['lease'],
+                    'old' => null,
+                    'blockers' => [],
+                    'selected' => false,
+                    'blocked' => false,
+                    'description' => leases_describe('iserv_add', $entry['lease'], null),
+                ];
             }
             $scope = api_batch_scope();
             $store = api_batch_store_read($scope);
@@ -898,12 +943,13 @@ function api_dispatch(string $path, array $body, array $cfg, int $uid): array
             $vlans = tfk_vlans($cfg);
             $draft = api_draft_from_body($body, $vlans);
             $action = (string)($body['action'] ?? '');
-            if (!in_array($action, ['add', 'update'], true)) {
+            if (!in_array($action, ['add', 'update', 'delete'], true)) {
                 throw new ApiError('Unbekannte Aktion.');
             }
             $client = api_opn_client($cfg, $uid);
             $snapshot = $client->reservationSnapshot($vlans);
-            $plan = leases_move_prepare($draft, $action, $snapshot, $vlans);
+            $original = isset($draft['original']) && is_array($draft['original']) ? $draft['original'] : null;
+            $plan = leases_move_prepare($draft, $action, $snapshot, $vlans, $original);
             if (empty($plan['ok'])) {
                 throw new ApiError((string)($plan['error'] ?? 'Änderung konnte nicht vorbereitet werden.'));
             }

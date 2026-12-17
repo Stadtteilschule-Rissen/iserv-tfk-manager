@@ -421,7 +421,21 @@ function leases_search_rows(array $snapshot, int $network): array
     return $rows;
 }
 
-function leases_review_data(array $draft, array $snapshot): array
+function leases_find_original(array $snapshot, int $network, array $original): ?array
+{
+    $managed = $snapshot['managed'][$network] ?? [];
+    if (!is_array($managed)) {
+        return null;
+    }
+    foreach ($managed as $row) {
+        if (is_array($row) && leases_equal($row, $original)) {
+            return $row;
+        }
+    }
+    return null;
+}
+
+function leases_review_data(array $draft, array $snapshot, ?array $original = null): array
 {
     $network = (int)($draft['network'] ?? 0);
     $nameTrim = trim((string)($draft['name'] ?? ''));
@@ -435,6 +449,9 @@ function leases_review_data(array $draft, array $snapshot): array
     $exists = null;
 
     foreach ($rows as $row) {
+        if ($original !== null && leases_equal($row, $original)) {
+            continue;
+        }
         $rowName = (string)($row['name'] ?? '');
         $rowIp = (string)($row['ip'] ?? '');
         $rowMac = (string)($row['mac'] ?? '');
@@ -460,6 +477,9 @@ function leases_review_data(array $draft, array $snapshot): array
     if ($ipConflict !== null && $ip !== null) {
         $usedIps = [];
         foreach ($rows as $row) {
+            if ($original !== null && leases_equal($row, $original)) {
+                continue;
+            }
             $usedIps['i:' . (string)($row['ip'] ?? '')] = true;
         }
         $octets = explode('.', $ip);
@@ -479,6 +499,9 @@ function leases_review_data(array $draft, array $snapshot): array
     if ($nameConflict !== null) {
         $usedNames = [];
         foreach ($rows as $row) {
+            if ($original !== null && leases_equal($row, $original)) {
+                continue;
+            }
             $usedNames['n:' . leases_lower((string)($row['name'] ?? ''))] = true;
         }
         for ($i = 2; $i <= 999; $i++) {
@@ -530,14 +553,41 @@ function leases_move_prepare_failure(string $error): array
     return ['ok' => false, 'path' => '', 'body' => [], 'description' => '', 'error' => $error];
 }
 
-function leases_move_prepare(array $draft, string $action, array $snapshot, array $vlans): array
+function leases_move_prepare(array $draft, string $action, array $snapshot, array $vlans, ?array $original = null): array
 {
+    $network = (int)($draft['network'] ?? 0);
+    $vlan = is_array($vlans[$network] ?? null) ? $vlans[$network] : [];
+    $iface = (string)($vlan['iface'] ?? '');
+    $label = (string)($vlan['label'] ?? '');
+
+    if ($action === 'delete') {
+        if ($original === null) {
+            return leases_move_prepare_failure('Keine Lease-Auswahl.');
+        }
+        $found = leases_find_original($snapshot, $network, $original);
+        if ($found === null || $iface === '' || !leases_valid_mac((string)($found['mac'] ?? ''))) {
+            return leases_move_prepare_failure('Das ausgewählte statische Lease hat sich geändert oder gehört zu einer anderen Schnittstelle.');
+        }
+        $description = 'Gelöscht ' . leases_label($found) . ' · ' . (string)($found['ip'] ?? '') . ' · ' . (string)($found['mac'] ?? '') . ' auf ' . $label;
+        return [
+            'ok' => true,
+            'path' => 'del_static_lease',
+            'body' => [
+                'if' => $iface,
+                'ip' => (string)($found['ip'] ?? ''),
+                'mac' => leases_body_mac((string)$found['mac']),
+            ],
+            'description' => $description,
+            'error' => '',
+        ];
+    }
+
     $checked = leases_draft_lease_check($draft);
     if ($checked['error'] !== '') {
         return leases_move_prepare_failure($checked['error']);
     }
     $lease = $checked['lease'];
-    $data = leases_review_data($draft, $snapshot);
+    $data = leases_review_data($draft, $snapshot, $original);
     $network = $data['network'];
     $vlan = is_array($vlans[$network] ?? null) ? $vlans[$network] : [];
     $iface = (string)($vlan['iface'] ?? '');
@@ -551,47 +601,60 @@ function leases_move_prepare(array $draft, string $action, array $snapshot, arra
         $verb = 'Hinzugefügt';
         $old = null;
     } elseif ($action === 'update') {
-        $updateIp = (bool)($draft['update_ip'] ?? false);
-        $updateMac = (bool)($draft['update_mac'] ?? false);
-        if (!$updateIp && !$updateMac) {
-            return leases_move_prepare_failure('IP oder MAC zum Aktualisieren auswählen.');
-        }
-        $old = $data['target'];
-        $inManaged = false;
-        $managed = $snapshot['managed'][$network] ?? [];
-        if ($old !== null && is_array($managed)) {
-            foreach ($managed as $row) {
-                if (is_array($row) && leases_equal($row, $old)) {
-                    $inManaged = true;
-                    break;
-                }
+        if ($original !== null) {
+            $found = leases_find_original($snapshot, $network, $original);
+            if ($found === null || !leases_valid_mac((string)($found['mac'] ?? ''))) {
+                return leases_move_prepare_failure('Das ausgewählte statische Lease hat sich geändert oder gehört zu einer anderen Schnittstelle.');
             }
-        }
-        if ($old === null || !$inManaged || !leases_valid_mac((string)($old['mac'] ?? ''))) {
-            return leases_move_prepare_failure('Das ausgewählte statische Lease hat sich geändert oder gehört zu einer anderen Schnittstelle.');
-        }
-        $oldIp = (string)($old['ip'] ?? '');
-        $oldMac = (string)($old['mac'] ?? '');
-        $lease['name'] = (string)($old['name'] ?? '');
-        if (!$updateIp) {
-            $lease['ip'] = $oldIp;
-        }
-        if (!$updateMac) {
-            $lease['mac'] = $oldMac;
-        }
-        foreach ($data['rows'] as $row) {
-            if (leases_equal($row, $old)) {
-                continue;
-            }
-            $rowIp = (string)($row['ip'] ?? '');
-            $rowMac = (string)($row['mac'] ?? '');
-            if (($lease['ip'] !== $oldIp && $rowIp === $lease['ip'])
-                || (!leases_same_mac($lease['mac'], $oldMac) && leases_same_mac($lease['mac'], $rowMac))) {
+            if ($data['ip_conflict'] !== null || $data['name_conflict'] !== null || $data['mac_conflict'] !== null || $data['exists'] !== null) {
                 return leases_move_prepare_failure('Ein anderes statisches Lease verwendet einen ausgewählten Wert.');
             }
+            $old = $found;
+            $path = 'update_static_lease';
+            $verb = 'Aktualisiert';
+        } else {
+            $updateIp = (bool)($draft['update_ip'] ?? false);
+            $updateMac = (bool)($draft['update_mac'] ?? false);
+            if (!$updateIp && !$updateMac) {
+                return leases_move_prepare_failure('IP oder MAC zum Aktualisieren auswählen.');
+            }
+            $old = $data['target'];
+            $inManaged = false;
+            $managed = $snapshot['managed'][$network] ?? [];
+            if ($old !== null && is_array($managed)) {
+                foreach ($managed as $row) {
+                    if (is_array($row) && leases_equal($row, $old)) {
+                        $inManaged = true;
+                        break;
+                    }
+                }
+            }
+            if ($old === null || !$inManaged || !leases_valid_mac((string)($old['mac'] ?? ''))) {
+                return leases_move_prepare_failure('Das ausgewählte statische Lease hat sich geändert oder gehört zu einer anderen Schnittstelle.');
+            }
+            $oldIp = (string)($old['ip'] ?? '');
+            $oldMac = (string)($old['mac'] ?? '');
+            $lease['name'] = (string)($old['name'] ?? '');
+            if (!$updateIp) {
+                $lease['ip'] = $oldIp;
+            }
+            if (!$updateMac) {
+                $lease['mac'] = $oldMac;
+            }
+            foreach ($data['rows'] as $row) {
+                if (leases_equal($row, $old)) {
+                    continue;
+                }
+                $rowIp = (string)($row['ip'] ?? '');
+                $rowMac = (string)($row['mac'] ?? '');
+                if (($lease['ip'] !== $oldIp && $rowIp === $lease['ip'])
+                    || (!leases_same_mac($lease['mac'], $oldMac) && leases_same_mac($lease['mac'], $rowMac))) {
+                    return leases_move_prepare_failure('Ein anderes statisches Lease verwendet einen ausgewählten Wert.');
+                }
+            }
+            $path = 'update_static_lease';
+            $verb = 'Aktualisiert';
         }
-        $path = 'update_static_lease';
-        $verb = 'Aktualisiert';
     } else {
         return leases_move_prepare_failure('Unbekannte Aktion.');
     }
@@ -617,7 +680,15 @@ function leases_move_prepare(array $draft, string $action, array $snapshot, arra
 
 function leases_move_review(array $draft, array $snapshot, array $vlans): array
 {
-    $data = leases_review_data($draft, $snapshot);
+    $original = null;
+    if (isset($draft['original']) && is_array($draft['original'])) {
+        $original = [
+            'name' => (string)($draft['original']['name'] ?? ''),
+            'ip' => (string)($draft['original']['ip'] ?? ''),
+            'mac' => (string)($draft['original']['mac'] ?? ''),
+        ];
+    }
+    $data = leases_review_data($draft, $snapshot, $original);
     $network = $data['network'];
     $target = $data['target'];
 
@@ -647,7 +718,17 @@ function leases_move_review(array $draft, array $snapshot, array $vlans): array
     };
 
     $add = $compact(leases_move_prepare($draft, 'add', $snapshot, $vlans));
-    if ($targetOnNetwork) {
+    if ($original !== null) {
+        if (leases_find_original($snapshot, $network, $original) === null) {
+            $update = [
+                'ok' => false,
+                'description' => '',
+                'error' => 'Das ausgewählte statische Lease hat sich geändert oder gehört zu einer anderen Schnittstelle.',
+            ];
+        } else {
+            $update = $compact(leases_move_prepare($draft, 'update', $snapshot, $vlans, $original));
+        }
+    } elseif ($targetOnNetwork) {
         $update = $compact(leases_move_prepare($draft, 'update', $snapshot, $vlans));
     } else {
         $update = [
@@ -687,6 +768,8 @@ function leases_describe(string $verb, array $lease, ?array $old): string
         $prefix = 'Löschen';
     } elseif ($verb === 'add') {
         $prefix = 'Hinzufügen';
+    } elseif ($verb === 'iserv_add') {
+        $prefix = 'In IServ anlegen';
     } else {
         $prefix = 'Aktualisieren';
     }
@@ -755,6 +838,11 @@ function leases_batch_ops(array $choices, array $selectedIds): array
     }
 
     $ops = [];
+    foreach ($chosen as $choice) {
+        if ((string)($choice['verb'] ?? '') === 'iserv_add' && is_array($choice['lease'] ?? null)) {
+            $ops[] = ['verb' => 'iserv_add', 'lease' => $choice['lease'], 'old' => null];
+        }
+    }
     $deleted = [];
     foreach ($chosen as $choice) {
         $verb = (string)($choice['verb'] ?? '');
@@ -904,6 +992,9 @@ function leases_reservations_check(array $state, array $op): ?string
     $rows = is_array($state['rows'] ?? null) ? $state['rows'] : [];
     $keys = is_array($state['keys'] ?? null) ? $state['keys'] : [];
     $verb = (string)($op['verb'] ?? '');
+    if ($verb === 'iserv_add') {
+        return null;
+    }
     $lease = is_array($op['lease'] ?? null) ? $op['lease'] : ['name' => '', 'ip' => '', 'mac' => ''];
     $old = leases_op_old($op);
 
@@ -940,6 +1031,9 @@ function leases_reservations_record(array $state, array $op): array
         'keys' => is_array($state['keys'] ?? null) ? $state['keys'] : [],
     ];
     $verb = (string)($op['verb'] ?? '');
+    if ($verb === 'iserv_add') {
+        return $state;
+    }
     $lease = is_array($op['lease'] ?? null) ? $op['lease'] : ['name' => '', 'ip' => '', 'mac' => ''];
     $old = leases_op_old($op);
 
