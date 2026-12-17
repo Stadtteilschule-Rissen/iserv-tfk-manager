@@ -569,7 +569,7 @@ Chunk-Ausführung der Remote-API verwenden:
      Zeilen) sind `halted`, `uncertain`, `needs_login` `false` und `reason`/`error` `null`;
      `counts.rejected` meldet abgelehnte Zeilen. Hält der Stapel sicherheitshalber an, ist
      `done: true` **und** `halted: true`; `reason` ist dann `uncertain`, `needs_login`,
-     `transport`, `device_revoked`, `remote_disabled` oder `access_check_failed`, `error` enthält
+     `transport`, `device_revoked` oder `remote_disabled`, `error` enthält
      eine deutsche Zusammenfassung, `uncertain`/`needs_login` spiegeln die kritischen Fälle und
      `username` den gemerkten OPNsense-Benutzernamen (bei `needs_login`). Die App darf einen
      solchen Abschluss nicht als erfolgreich behandeln.

@@ -289,8 +289,8 @@ when its scope is next read.
   `lines` contains the German report lines of the executed steps (same formats as `batch/next`).
   `processed` and `counts` describe this call only (an OPNsense login/transport abort counts as
   `skipped`; a pre-step revocation/disable abort leaves them unchanged). `halted:true` means the
-  queue stopped early: `reason` is `uncertain`, `needs_login`, `transport`, `device_revoked`,
-  `remote_disabled` or `access_check_failed`, with `error` as a German summary;
+  queue stopped early: `reason` is `uncertain`, `needs_login`, `transport`, `device_revoked` or
+  `remote_disabled`, with `error` as a German summary;
   `uncertain:true` / `needs_login:true` mirror the safety-critical cases and `username` carries
   the remembered OPNsense username when login is needed. On normal completion (including batches
   with rejected rows) `halted`, `uncertain`, `needs_login` are `false`, `reason`/`error` are
