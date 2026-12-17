@@ -175,7 +175,7 @@ UTF-8 or Windows-1252 like the native app. →
   "ok": true,
   "network": 0,
   "label": "Grünes Netz",
-  "incoming": {"source": "iserv", "label": "IServ", "count": 740},
+  "incoming": {"source": "iserv", "label": "IServ", "count": 740, "filtered": 29},
   "existing": {"label": "OPNsense", "count": 700},
   "entries": [
     {
@@ -196,6 +196,10 @@ UTF-8 or Windows-1252 like the native app. →
 - `entries` includes the incoming rows plus `missing` existing rows. The frontend sorts by IP
   (`ip` as IPv4), filters by status/search, and lets the user export the visible rows as
   `lease-review.csv` (`Name;IP;MAC;Status`).
+- Incoming rows whose IP is outside the selected OPNsense interface networks are excluded from
+  the comparison and counted in `incoming.filtered` (shown in the UI caption as "nicht in diesem
+  Netz"); this prevents cross-network devices from being submitted as static leases for the
+  wrong interface.
 - `source:"iserv"` reads the IServ `hosts` table server-side (no `text`); ignored rows use the
   same numbering.
 - `source:"csv"` parses semicolon CSV with headers Name/Geraet, IP/IP-Adresse/IPAdresse,

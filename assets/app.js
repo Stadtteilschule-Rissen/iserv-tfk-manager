@@ -47,7 +47,7 @@
     {
       id: 'inventory', label: 'Inventarabgleich',
       title: 'Inventarabgleich',
-      desc: 'Inventar-CSV mit den statischen Leases auf dem OPNsense-Router vergleichen, Unterschiede prüfen und als einen Stapel anwenden.'
+      desc: 'Inventar mit den statischen Leases auf dem OPNsense-Router vergleichen, Unterschiede prüfen und gesammelt anwenden.'
     },
     {
       id: 'leases', label: 'Aktuelle Leases',
@@ -77,7 +77,7 @@
     {
       id: 'history', label: 'Verlauf',
       title: 'Verlauf',
-      desc: 'Aufgezeichnete Lease-Änderungen und Stapelergebnisse.'
+      desc: 'Aufgezeichnete Lease-Änderungen und Ergebnisse.'
     },
     {
       id: 'updates', label: 'Updates',
@@ -1858,7 +1858,7 @@
     if (pseq !== book.prepareSeq) return res;
     book.preparing = false;
     if (!res.ok) {
-      if (S.connected) book.error = res.error || 'Stapel konnte nicht vorbereitet werden.';
+      if (S.connected) book.error = res.error || 'Änderungen konnten nicht vorbereitet werden.';
       invSyncIfActive();
       return res;
     }
@@ -2112,7 +2112,7 @@
         reportSlot.appendChild(box);
       }
       if (st.logLines !== null) {
-        var lbox = el('div', { class: 'report-box', tabindex: '0', 'aria-label': 'Stapel-Ergebnisse' });
+        var lbox = el('div', { class: 'report-box', tabindex: '0', 'aria-label': 'Ergebnisse der Änderungen' });
         lbox.appendChild(el('div', { class: 'report-header', text: 'Ergebnisse · ' + st.label }));
         if (st.progressText) {
           lbox.appendChild(el('div', {
@@ -2239,7 +2239,7 @@
           return;
         }
         if (!nr.ok) {
-          st.error = nr.error || 'Stapel konnte nicht fortgesetzt werden.';
+          st.error = nr.error || 'Änderungen konnten nicht fortgesetzt werden.';
           st.looping = false;
           st.loopDone = true;
           st.progressText = st.doneSteps > 0
@@ -2999,7 +2999,7 @@
     content.appendChild(ignoredWrap);
 
     var summarySlot = el('div', { class: 'summary-chips' });
-    var prepareBtn = mkButton('Stapel prüfen…', { cls: 'primary' });
+    var prepareBtn = mkButton('Änderungen prüfen…', { cls: 'primary' });
     prepareBtn.addEventListener('click', guard(function () { return prepareBatch(S.inv.network); }));
     var rowCountEl = el('span', { class: 'muted small' });
     var reviewBar = el('div', { class: 'toolbar between wrap inv-review-bar' },
@@ -3046,7 +3046,8 @@
         var inc = book.result.incoming;
         var label = inc.label || (book.source && book.source.label) || 'CSV';
         var count = inc.count !== null && inc.count !== undefined ? inc.count : 0;
-        return label + ' · ' + count + ' Leases';
+        var filtered = inc.filtered !== null && inc.filtered !== undefined ? Number(inc.filtered) : 0;
+        return label + ' · ' + count + ' Leases' + (filtered > 0 ? ' · ' + filtered + ' nicht in diesem Netz' : '');
       }
       return 'Warte auf CSV';
     }

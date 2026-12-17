@@ -11,7 +11,7 @@ zusätzlich über eine Remote-API als Remote-Ausführer nutzen.
 
 - **Inventarabgleich:** Inventarliste als CSV (Name; MAC; IP) oder direkt aus dem
   IServ-Gerätebestand mit den statischen Leases des OPNsense-Routers vergleichen, Unterschiede prüfen
-  (Neu, Konflikt, Doppelt, Nur auf OPNsense-Router, Unverändert) und als Stapel anwenden – mit Probelauf.
+  (Neu, Konflikt, Doppelt, Nur auf OPNsense-Router, Unverändert) und gesammelt anwenden – mit Probelauf.
   Leases, die nur auf dem OPNsense-Router liegen, können dabei auch in den IServ-Gerätebestand
   übernommen werden.
   Jeder Vorgang wird einzeln protokolliert, ein Abbruch stoppt zwischen den Vorgängen.

@@ -262,6 +262,82 @@ function opn_parse_dynamic(array $payload, array $vlans): array
     return $out;
 }
 
+/** True when an IPv4 address lies inside the IPv4 CIDR (e.g. 10.6.168.0/24). */
+function opn_ipv4_in_cidr(string $ip, string $cidr): bool
+{
+    $slash = strpos($cidr, '/');
+    if ($slash === false) {
+        return false;
+    }
+    $net = substr($cidr, 0, $slash);
+    $prefix = substr($cidr, $slash + 1);
+    $ipCanonical = opn_canonical_ipv4($ip);
+    $netCanonical = opn_canonical_ipv4($net);
+    if ($ipCanonical === null || $netCanonical === null || $prefix === '' || !ctype_digit($prefix)) {
+        return false;
+    }
+    $bits = (int)$prefix;
+    if ($bits < 0 || $bits > 32) {
+        return false;
+    }
+    $ipLong = ip2long($ipCanonical);
+    $netLong = ip2long($netCanonical);
+    if ($ipLong === false || $netLong === false) {
+        return false;
+    }
+    $mask = $bits === 0 ? 0 : ((0xFFFFFFFF << (32 - $bits)) & 0xFFFFFFFF);
+    return (($ipLong & $mask) === ($netLong & $mask));
+}
+
+/** Map configured VLAN aliases to their IPv4 interface networks from interfacesInfo. */
+function opn_parse_interface_networks(array $payload, array $vlans): array
+{
+    $byIface = [];
+    $rows = $payload['rows'] ?? [];
+    if (is_array($rows)) {
+        foreach ($rows as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $cfg = is_array($row['config'] ?? null) ? $row['config'] : [];
+            $id = trim((string)($row['identifier'] ?? ($cfg['identifier'] ?? '')));
+            if ($id === '') {
+                continue;
+            }
+            $cidrs = [];
+            foreach (($row['routes'] ?? []) as $route) {
+                if (!is_string($route)) {
+                    continue;
+                }
+                $route = trim($route);
+                if (strpos($route, '/') !== false && opn_ipv4_in_cidr(explode('/', $route, 2)[0], $route)) {
+                    $cidrs[] = $route;
+                }
+            }
+            if ($cidrs === []) {
+                foreach (($row['ipv4'] ?? []) as $entry) {
+                    $addr = is_array($entry) ? (string)($entry['ipaddr'] ?? '') : (is_string($entry) ? $entry : '');
+                    if ($addr !== '' && strpos($addr, '/') !== false && opn_ipv4_in_cidr(explode('/', $addr, 2)[0], $addr)) {
+                        $cidrs[] = $addr;
+                    }
+                }
+            }
+            $byIface[$id] = array_values(array_unique($cidrs));
+        }
+    }
+    $out = [];
+    foreach ($vlans as $i => $vlan) {
+        $sets = [];
+        foreach (($vlan['aliases'] ?? []) as $alias) {
+            if (isset($byIface[$alias])) {
+                $sets = array_merge($sets, $byIface[$alias]);
+            }
+        }
+        $out[$i] = array_values(array_unique($sets));
+    }
+    return $out;
+}
+
 /** Values of hidden inputs, in document order, for the OPNsense login form. */
 function opn_hidden_fields(string $html): array
 {
@@ -843,7 +919,12 @@ final class OpnClient
         if ($success) {
             return;
         }
-        $msg = trim('OPNsense-Antwort (HTTP ' . $status . '): ' . $outcome . ' ' . opn_field($data, ['message']));
+        $detail = trim(opn_field($data, ['error', 'message']));
+        $field = trim(opn_field($data, ['fieldName', 'field']));
+        if ($detail !== '' && $field !== '' && stripos($detail, $field) === false) {
+            $detail = $field . ': ' . $detail;
+        }
+        $msg = trim('OPNsense-Antwort (HTTP ' . $status . '): ' . $outcome . ($detail !== '' ? ' – ' . $detail : ''));
         if (in_array($outcome, ['failed', 'validation_failed', 'find_lease_failed', 'error'], true)) {
             throw new OpnError($msg, false, false);
         }
@@ -899,6 +980,17 @@ final class OpnClient
     {
         $data = $this->getJson('/api/tfk/dhcp/dynamic_leases');
         return opn_parse_dynamic($data, $vlans);
+    }
+
+    /** IPv4 interface networks (CIDR lists) per configured VLAN, best effort. */
+    public function interfaceNetworks(array $vlans): array
+    {
+        try {
+            $data = $this->getJson('/api/interfaces/overview/interfacesInfo');
+        } catch (Throwable $e) {
+            return array_fill(0, count($vlans), []);
+        }
+        return opn_parse_interface_networks($data, $vlans);
     }
 
     public function dhcpRange(string $iface): array

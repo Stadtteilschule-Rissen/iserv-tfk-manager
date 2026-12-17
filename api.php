@@ -139,7 +139,32 @@ function api_pools_update(array $cfg, array $vlans, array $staticsByVlan, array 
     return [$res['state'], $public];
 }
 
-function api_incoming(array $body, array $cfg, int $network): array
+function api_filter_incoming_rows(array $rows, array $cidrs): array
+{
+    if ($cidrs === []) {
+        return [$rows, 0];
+    }
+    $kept = [];
+    $filtered = 0;
+    foreach ($rows as $row) {
+        $ip = is_array($row) ? (string)($row['ip'] ?? '') : '';
+        $inNet = false;
+        foreach ($cidrs as $cidr) {
+            if (opn_ipv4_in_cidr($ip, (string)$cidr)) {
+                $inNet = true;
+                break;
+            }
+        }
+        if ($inNet) {
+            $kept[] = $row;
+        } else {
+            $filtered++;
+        }
+    }
+    return [$kept, $filtered];
+}
+
+function api_incoming(array $body, array $cfg, int $network, array $allowedCidrs = []): array
 {
     $vlans = tfk_vlans($cfg);
     if (!isset($vlans[$network])) {
@@ -148,11 +173,13 @@ function api_incoming(array $body, array $cfg, int $network): array
     $source = (string)($body['source'] ?? 'csv');
     if ($source === 'iserv') {
         $norm = leases_normalize_rows(iserv_hosts_rows(tfk_db($cfg)));
+        [$rows, $filtered] = api_filter_incoming_rows($norm['rows'], $allowedCidrs);
         return [
             'source' => 'iserv',
             'label' => 'IServ',
-            'rows' => $norm['rows'],
+            'rows' => $rows,
             'ignored' => $norm['ignored'],
+            'filtered' => $filtered,
         ];
     }
     if ($source !== 'csv') {
@@ -173,11 +200,13 @@ function api_incoming(array $body, array $cfg, int $network): array
         $label = 'CSV';
     }
     $parsed = leases_parse_csv($text);
+    [$rows, $filtered] = api_filter_incoming_rows($parsed['rows'], $allowedCidrs);
     return [
         'source' => 'csv',
         'label' => $label,
-        'rows' => $parsed['rows'],
+        'rows' => $rows,
         'ignored' => $parsed['ignored'],
+        'filtered' => $filtered,
     ];
 }
 
@@ -644,8 +673,9 @@ function api_dispatch(string $path, array $body, array $cfg, int $uid): array
         case 'inventory/compare': {
             $vlans = tfk_vlans($cfg);
             [$network, $vlan] = api_network_index($vlans, $body['network'] ?? null);
-            $incoming = api_incoming($body, $cfg, $network);
             $client = api_opn_client($cfg, $uid);
+            $networks = $client->interfaceNetworks($vlans);
+            $incoming = api_incoming($body, $cfg, $network, $networks[$network] ?? []);
             $snapshot = $client->reservationSnapshot($vlans);
             $existing = $snapshot['managed'][$network] ?? [];
             $compare = leases_compare($incoming['rows'], $existing);
@@ -670,7 +700,7 @@ function api_dispatch(string $path, array $body, array $cfg, int $uid): array
             return [
                 'network' => $network,
                 'label' => $vlan['label'],
-                'incoming' => ['source' => $incoming['source'], 'label' => $incoming['label'], 'count' => count($incoming['rows'])],
+                'incoming' => ['source' => $incoming['source'], 'label' => $incoming['label'], 'count' => count($incoming['rows']), 'filtered' => (int)($incoming['filtered'] ?? 0)],
                 'existing' => ['label' => 'OPNsense', 'count' => count($existing)],
                 'entries' => $entries,
                 'summary' => $summary,
@@ -681,8 +711,9 @@ function api_dispatch(string $path, array $body, array $cfg, int $uid): array
         case 'batch/prepare': {
             $vlans = tfk_vlans($cfg);
             [$network, $vlan] = api_network_index($vlans, $body['network'] ?? null);
-            $incoming = api_incoming($body, $cfg, $network);
             $client = api_opn_client($cfg, $uid);
+            $networks = $client->interfaceNetworks($vlans);
+            $incoming = api_incoming($body, $cfg, $network, $networks[$network] ?? []);
             $snapshot = $client->reservationSnapshot($vlans);
             $existing = $snapshot['managed'][$network] ?? [];
             $compare = leases_compare($incoming['rows'], $existing);

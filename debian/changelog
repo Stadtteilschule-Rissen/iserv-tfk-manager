@@ -1,3 +1,15 @@
+iserv-tfk-manager (1.1.8) stable; urgency=medium
+
+  * Inventarabgleich filtert eingehende IServ-/CSV-Zeilen auf die IPv4-Netze
+    des gewählten OPNsense-Interfaces (verhindert validation_failed durch
+    Geräte aus anderen Netzen) und zeigt die Anzahl ausgeblendeter Zeilen an.
+  * OPNsense-Validierungsfehler nennen Feld und Fehlertext statt nur
+    validation_failed.
+  * "Stapel prüfen" heißt jetzt "Änderungen prüfen"; weitere Stapel-Texte
+    in der Oberfläche natürlicher formuliert.
+
+ -- Stadtteilschule Rissen <noreply@campus-rissen.de>  Thu, 17 Dec 2026 23:55:00 +0100
+
 iserv-tfk-manager (1.1.7) stable; urgency=medium
 
   * Die zusätzliche Stapeloption "In IServ anlegen" bleibt auf die Weboberfläche

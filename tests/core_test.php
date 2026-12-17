@@ -116,6 +116,22 @@ assert(opn_redirect_is_login('/index.php?logout') === true);
 assert(opn_redirect_is_login('https://10.6.168.1:81/') === true);
 assert(opn_redirect_is_login('/ui/core/license') === false);
 assert(opn_redirect_is_login('/ui/core/dashboard') === false);
+assert(opn_ipv4_in_cidr('10.6.166.100', '10.6.168.0/24') === false);
+assert(opn_ipv4_in_cidr('10.6.171.200', '10.6.171.0/24') === true);
+assert(opn_ipv4_in_cidr('10.7.118.5', '10.7.118.1/24') === true);
+assert(opn_ipv4_in_cidr('10.7.119.5', '10.7.118.0/24') === false);
+$networksPayload = ['rows' => [
+    ['identifier' => 'lan', 'routes' => ['10.6.168.0/24', '10.6.169.0/24', 'fd00::/64']],
+    ['identifier' => 'opt4', 'ipv4' => [['ipaddr' => '10.7.112.1/24']]],
+]];
+$networks = opn_parse_interface_networks($networksPayload, [
+    ['label' => 'Grünes Netz', 'aliases' => ['lan', 'Gruen']],
+    ['label' => 'BYOD', 'aliases' => ['opt4']],
+    ['label' => 'Peripherie', 'aliases' => ['opt10']],
+]);
+assert($networks[0] === ['10.6.168.0/24', '10.6.169.0/24']);
+assert($networks[1] === ['10.7.112.1/24']);
+assert($networks[2] === []);
 
 $loginHtml = '<html><head><script>const x = {"X-CSRFToken", "af3b"};</script></head><body><input type="hidden" name="random_abc" value="login-token"></body></html>';
 assert(opn_hidden_fields($loginHtml) === ['random_abc' => 'login-token']);
