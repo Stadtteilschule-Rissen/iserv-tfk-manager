@@ -114,7 +114,7 @@
       snapshot: null, dynamic: null, pools: null,
       loaded: false, loading: false, error: '', pending: null, seq: 0,
       autoRefresh: true, autoTimer: null, lastLoadedAt: 0,
-      activeVlanTab: 0, dynamicFilter: 'all',
+      activeVlanTab: 0, dynamicFilter: 'all', kindTab: 'static',
       poolEdit: null, poolEditDirty: false, poolDetailsOpen: false
     };
   }
@@ -2550,6 +2550,19 @@
 
     var errorSlot = el('div');
     content.appendChild(errorSlot);
+
+    var kindTabs = el('div', { class: 'tabs vlan-tabs', role: 'tablist', 'aria-label': 'Lease-Ansicht' });
+    var kindRefs = [];
+    function addKindTab(value, label) {
+      var tb = el('button', { type: 'button', class: 'tab', text: label, role: 'tab' });
+      tb.addEventListener('click', guard(function () { S.leases.kindTab = value; sync(); }));
+      kindTabs.appendChild(tb);
+      kindRefs.push({ value: value, btn: tb });
+    }
+    addKindTab('static', 'Statische Reservierungen');
+    addKindTab('dynamic', 'Dynamische Leases');
+    content.appendChild(kindTabs);
+
     var poolsCard = renderPoolsCard(content);
 
     // Static reservations
@@ -2603,6 +2616,16 @@
       autoCheck.checked = !!S.leases.autoRefresh;
       setBanner(errorSlot, S.leases.error, 'danger');
       poolsCard.sync();
+
+      var kind = S.leases.kindTab === 'dynamic' ? 'dynamic' : 'static';
+      S.leases.kindTab = kind;
+      staticCard.hidden = kind !== 'static';
+      dynCard.hidden = kind !== 'dynamic';
+      kindRefs.forEach(function (ref) {
+        var active = ref.value === kind;
+        ref.btn.classList.toggle('active', active);
+        ref.btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
 
       var vl = vlans();
       var activeTab = S.leases.activeVlanTab;

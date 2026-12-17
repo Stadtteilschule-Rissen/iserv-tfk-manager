@@ -305,6 +305,21 @@ function opn_csrf_token(string $html): ?string
     return null;
 }
 
+/** True when a redirect target is the OPNsense login entry point (expired session). */
+function opn_redirect_is_login(string $location): bool
+{
+    $location = trim($location);
+    if ($location === '') {
+        return true;
+    }
+    $path = parse_url($location, PHP_URL_PATH);
+    if (!is_string($path) || $path === '') {
+        return true;
+    }
+    $path = '/' . trim($path, '/');
+    return $path === '/' || $path === '/index.php' || stripos($path, 'login') !== false;
+}
+
 /** Parse the hidden range_from/range_to inputs of services_dhcp.php. */
 function opn_parse_dhcp_range(string $html): ?array
 {
@@ -720,9 +735,14 @@ final class OpnClient
             $headers = $this->buildHeaders($isPost, !$expectJson);
             $res = $this->http($method, $url, $headers, $isPost ? $payload : null);
             $ct = $this->header($res, 'content-type');
-            $expired = $expectJson
-                ? $this->looksExpired($res['status'], $ct)
-                : (($res['status'] >= 300 && $res['status'] < 400) || $res['status'] === 401);
+            if ($expectJson) {
+                $expired = $this->looksExpired($res['status'], $ct);
+            } else {
+                $isRedirect = $res['status'] >= 300 && $res['status'] < 400;
+                $expired = $res['status'] === 401
+                    || ($isRedirect && opn_redirect_is_login($this->header($res, 'location')))
+                    || (stripos($ct, 'text/html') !== false && $this->isLoginPage((string)$res['body']));
+            }
             if ($expired) {
                 $this->opn['expired'] = true;
                 if ($attempt === 0) {
@@ -730,6 +750,10 @@ final class OpnClient
                     continue;
                 }
                 throw new OpnError('Sitzung abgelaufen. Bitte erneut anmelden.', true, false, false, creds_username($this->uid));
+            }
+            if (!$expectJson && $res['status'] >= 300 && $res['status'] < 400) {
+                $target = $this->header($res, 'location');
+                throw new OpnError('Kein Zugriff auf die OPNsense-DHCP-Seite' . ($target !== '' ? ' (Weiterleitung an ' . $target . ')' : '') . '. Bitte Adressbereich manuell eintragen.');
             }
             if ($res['status'] < 200 || $res['status'] >= 300) {
                 throw new OpnError($this->httpErrorMessage($res['status'], $res['body']));

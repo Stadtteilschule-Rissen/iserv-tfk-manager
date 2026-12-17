@@ -110,6 +110,12 @@ $html = '<html><body><input name="range_from" value="10.6.0.10"><input type="tex
 assert(opn_parse_dhcp_range($html) === ['start' => '10.6.0.10', 'end' => '10.6.0.250']);
 assert(opn_parse_dhcp_range('<html></html>') === null);
 assert(opn_parse_dhcp_range('<input name="range_from" value="bad"><input name="range_to" value="10.0.0.2">') === null);
+assert(opn_redirect_is_login('/?url=/services_dhcp.php') === true);
+assert(opn_redirect_is_login('/') === true);
+assert(opn_redirect_is_login('/index.php?logout') === true);
+assert(opn_redirect_is_login('https://10.6.168.1:81/') === true);
+assert(opn_redirect_is_login('/ui/core/license') === false);
+assert(opn_redirect_is_login('/ui/core/dashboard') === false);
 
 $loginHtml = '<html><head><script>const x = {"X-CSRFToken", "af3b"};</script></head><body><input type="hidden" name="random_abc" value="login-token"></body></html>';
 assert(opn_hidden_fields($loginHtml) === ['random_abc' => 'login-token']);
