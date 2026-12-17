@@ -1,6 +1,6 @@
 # IServ TFK Manager
 
-TFK Manager als IServ-Anwendung: zeigt und verwaltet DHCP-Leases und statische Reservierungen
+TFK Manager als IServ-Anwendung: zeigt und verwaltet statische und dynamische DHCP-Leases
 eines OPNsense-Schulnetzes direkt im Browser unter `https://<iserv>/tfk-manager/`.
 
 Die Oberfläche ist deutschsprachig und spricht direkt mit der OPNsense-Firewall (kein
@@ -10,10 +10,10 @@ zusätzlich über eine Remote-API als Remote-Ausführer nutzen.
 ## Funktionen
 
 - **Inventarabgleich:** Inventarliste als CSV (Name; MAC; IP) oder direkt aus dem
-  IServ-Gerätebestand mit den Reservierungen der Firewall vergleichen, Unterschiede prüfen
-  (Neu, Konflikt, Doppelt, Nur vorhanden, Unverändert) und als Stapel anwenden – mit Probelauf.
+  IServ-Gerätebestand mit den statischen Leases der Firewall vergleichen, Unterschiede prüfen
+  (Neu, Konflikt, Doppelt, Nur auf Firewall, Unverändert) und als Stapel anwenden – mit Probelauf.
   Jeder Vorgang wird einzeln protokolliert, ein Abbruch stoppt zwischen den Vorgängen.
-- **Aktuelle Leases:** statische Reservierungen und dynamische Leases, Export als CSV,
+- **Aktuelle Leases:** statische und dynamische Leases, Export als CSV,
   Umwandlung **dynamisch → statisch** inklusive Konfliktprüfung und Änderungsvorschlägen.
 - **Adressbereiche und Auslastung:** belegte, statische, dynamische und freie Adressen je Netz,
   Fehlvergaben, Höchststand mit Datum, Erkennen der DHCP-Bereiche aus OPNsense und CSV-Export

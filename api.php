@@ -187,7 +187,7 @@ function api_status_labels(): array
         'added' => 'Neu',
         'conflict' => 'Konflikt',
         'duplicate' => 'Doppelt',
-        'missing' => 'Nur vorhanden',
+        'missing' => 'Nur auf Firewall',
         'same' => 'Unverändert',
         'incoming' => 'Eingehend',
         'existing' => 'Vorhanden',

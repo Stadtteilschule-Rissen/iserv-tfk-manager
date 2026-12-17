@@ -545,7 +545,7 @@ function leases_move_prepare(array $draft, string $action, array $snapshot, arra
 
     if ($action === 'add') {
         if ($data['target'] !== null) {
-            return leases_move_prepare_failure('Eine statische Reservierung steht im Konflikt mit diesem Lease. Aktuelle Werte prüfen.');
+            return leases_move_prepare_failure('Für dieses Lease existiert bereits ein statisches Lease. Aktuelle Werte prüfen.');
         }
         $path = 'add_static_lease';
         $verb = 'Hinzugefügt';
@@ -568,7 +568,7 @@ function leases_move_prepare(array $draft, string $action, array $snapshot, arra
             }
         }
         if ($old === null || !$inManaged || !leases_valid_mac((string)($old['mac'] ?? ''))) {
-            return leases_move_prepare_failure('Die ausgewählte statische Reservierung hat sich geändert oder gehört zu einer anderen Schnittstelle.');
+            return leases_move_prepare_failure('Das ausgewählte statische Lease hat sich geändert oder gehört zu einer anderen Schnittstelle.');
         }
         $oldIp = (string)($old['ip'] ?? '');
         $oldMac = (string)($old['mac'] ?? '');
@@ -587,7 +587,7 @@ function leases_move_prepare(array $draft, string $action, array $snapshot, arra
             $rowMac = (string)($row['mac'] ?? '');
             if (($lease['ip'] !== $oldIp && $rowIp === $lease['ip'])
                 || (!leases_same_mac($lease['mac'], $oldMac) && leases_same_mac($lease['mac'], $rowMac))) {
-                return leases_move_prepare_failure('Eine andere statische Reservierung verwendet einen ausgewählten Wert.');
+                return leases_move_prepare_failure('Ein anderes statisches Lease verwendet einen ausgewählten Wert.');
             }
         }
         $path = 'update_static_lease';
@@ -653,7 +653,7 @@ function leases_move_review(array $draft, array $snapshot, array $vlans): array
         $update = [
             'ok' => false,
             'description' => '',
-            'error' => 'Die ausgewählte statische Reservierung hat sich geändert oder gehört zu einer anderen Schnittstelle.',
+            'error' => 'Das ausgewählte statische Lease hat sich geändert oder gehört zu einer anderen Schnittstelle.',
         ];
     }
 
@@ -909,13 +909,13 @@ function leases_reservations_check(array $state, array $op): ?string
 
     if ($old !== null) {
         if (!isset($rows[leases_row_key($old)])) {
-            return 'Reservierung geändert: ' . leases_label($old) . ' · ' . (string)($old['ip'] ?? '')
+            return 'Lease geändert: ' . leases_label($old) . ' · ' . (string)($old['ip'] ?? '')
                 . '. Aktualisieren und erneut prüfen.';
         }
         $oldKeys = leases_reservation_keys($old);
         $macKey = $oldKeys[1];
         if (($keys[$macKey] ?? null) !== 1) {
-            return 'Mehrere Reservierungen verwenden ' . (string)($old['mac'] ?? '') . '.';
+            return 'Mehrere Leases verwenden ' . (string)($old['mac'] ?? '') . '.';
         }
     }
     if ($verb === 'delete') {

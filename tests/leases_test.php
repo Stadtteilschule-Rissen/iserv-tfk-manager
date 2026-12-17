@@ -299,14 +299,14 @@ function leases_test_move_review(): void
     assert($r['add'] === [
         'ok' => false,
         'description' => '',
-        'error' => 'Eine statische Reservierung steht im Konflikt mit diesem Lease. Aktuelle Werte prüfen.',
+        'error' => 'Für dieses Lease existiert bereits ein statisches Lease. Aktuelle Werte prüfen.',
     ]);
     assert($r['update'] === [
         'ok' => false,
         'description' => '',
-        'error' => 'Die ausgewählte statische Reservierung hat sich geändert oder gehört zu einer anderen Schnittstelle.',
+        'error' => 'Das ausgewählte statische Lease hat sich geändert oder gehört zu einer anderen Schnittstelle.',
     ]);
-    $staleError = 'Die ausgewählte statische Reservierung hat sich geändert oder gehört zu einer anderen Schnittstelle.';
+    $staleError = 'Das ausgewählte statische Lease hat sich geändert oder gehört zu einer anderen Schnittstelle.';
     $p = leases_move_prepare($d, 'update', $s, $vlans);
     assert($p['ok'] === false && $p['error'] === $staleError);
 
@@ -426,7 +426,7 @@ function leases_test_move_review(): void
     assert($r['exists'] === $oldSame && $r['target'] === $oldSame);
     assert($r['target_on_network'] === true);
     assert($r['add']['ok'] === false);
-    assert($r['add']['error'] === 'Eine statische Reservierung steht im Konflikt mit diesem Lease. Aktuelle Werte prüfen.');
+    assert($r['add']['error'] === 'Für dieses Lease existiert bereits ein statisches Lease. Aktuelle Werte prüfen.');
     assert($r['update']['ok'] === false);
     assert($r['update']['error'] === 'IP oder MAC zum Aktualisieren auswählen.');
 
@@ -438,9 +438,9 @@ function leases_test_move_review(): void
     assert($r['ip'] === $oldDup && $r['mac'] === $otherDup);
     assert($r['target'] === $oldDup && $r['target_on_network'] === true);
     assert($r['update']['ok'] === false);
-    assert($r['update']['error'] === 'Eine andere statische Reservierung verwendet einen ausgewählten Wert.');
+    assert($r['update']['error'] === 'Ein anderes statisches Lease verwendet einen ausgewählten Wert.');
     $p = leases_move_prepare($d0, 'update', $sDup, $vlans);
-    assert($p['ok'] === false && $p['error'] === 'Eine andere statische Reservierung verwendet einen ausgewählten Wert.');
+    assert($p['ok'] === false && $p['error'] === 'Ein anderes statisches Lease verwendet einen ausgewählten Wert.');
 }
 
 // ---------------------------------------------------------------------------
@@ -637,14 +637,14 @@ function leases_test_reservations(): void
     $opDelC = ['verb' => 'delete', 'lease' => $C, 'old' => null];
     assert(leases_reservations_check($afterC, $opDelC) === null);
     $afterDel = leases_reservations_record($afterC, $opDelC);
-    assert(leases_reservations_check($afterDel, $opDelC) === 'Reservierung geändert: device-c · 10.0.1.3. Aktualisieren und erneut prüfen.');
+    assert(leases_reservations_check($afterDel, $opDelC) === 'Lease geändert: device-c · 10.0.1.3. Aktualisieren und erneut prüfen.');
     assert(leases_reservations_check($afterDel, $opAddC) === null);
 
     // Multiple reservations sharing a MAC.
     $stateMulti = leases_reservations_state([$A, $A2]);
-    assert(leases_reservations_check($stateMulti, $opDelC) === 'Reservierung geändert: device-c · 10.0.1.3. Aktualisieren und erneut prüfen.');
+    assert(leases_reservations_check($stateMulti, $opDelC) === 'Lease geändert: device-c · 10.0.1.3. Aktualisieren und erneut prüfen.');
     assert(leases_reservations_check($stateMulti, ['verb' => 'delete', 'lease' => $A, 'old' => null])
-        === 'Mehrere Reservierungen verwenden AA:00:00:00:00:01.');
+        === 'Mehrere Leases verwenden AA:00:00:00:00:01.');
 
     // Update keeps its own keys allowed, changes rows, removes old.
     $state = leases_reservations_state([$A]);
@@ -653,9 +653,9 @@ function leases_test_reservations(): void
     assert(leases_reservations_check($state, $opUpd) === null);
     $state2 = leases_reservations_record($state, $opUpd);
     assert(leases_reservations_check($state2, ['verb' => 'delete', 'lease' => $A, 'old' => null])
-        === 'Reservierung geändert: device-a · 10.0.1.1. Aktualisieren und erneut prüfen.');
+        === 'Lease geändert: device-a · 10.0.1.1. Aktualisieren und erneut prüfen.');
     assert(leases_reservations_check($state2, $opUpd)
-        === 'Reservierung geändert: device-a · 10.0.1.1. Aktualisieren und erneut prüfen.');
+        === 'Lease geändert: device-a · 10.0.1.1. Aktualisieren und erneut prüfen.');
     assert(leases_reservations_check($state2, ['verb' => 'delete', 'lease' => $newA, 'old' => null]) === null);
 
     // Update collision with another row.
@@ -684,11 +684,11 @@ function leases_test_batch_validate_and_simulation(): void
 
     assert(leases_batch_validate($ops, $existing) === null);
     assert(leases_batch_validate($ops, [$l1, $l2])
-        === 'Reservierung geändert: device-3 · 10.0.1.3. Aktualisieren und erneut prüfen.');
+        === 'Lease geändert: device-3 · 10.0.1.3. Aktualisieren und erneut prüfen.');
     $l1Changed = $l1;
     $l1Changed['name'] = 'Changed';
     assert(leases_batch_validate($ops, [$l1Changed, $l2, $l3])
-        === 'Reservierung geändert: device-1 · 10.0.1.1. Aktualisieren und erneut prüfen.');
+        === 'Lease geändert: device-1 · 10.0.1.1. Aktualisieren und erneut prüfen.');
 
     $A = leases_test_lease('device-a', '10.0.1.1', 'AA:00:00:00:00:01');
     $A2 = leases_test_lease('device-a2', '10.0.1.12', 'aa-00-00-00-00-01');
@@ -699,7 +699,7 @@ function leases_test_batch_validate_and_simulation(): void
     assert(leases_batch_validate(
         [['verb' => 'delete', 'lease' => $A, 'old' => null]],
         [$A, $A2]
-    ) === 'Mehrere Reservierungen verwenden AA:00:00:00:00:01.');
+    ) === 'Mehrere Leases verwenden AA:00:00:00:00:01.');
 
     $reuse = [
         ['verb' => 'delete', 'lease' => $A, 'old' => null],
@@ -753,7 +753,7 @@ function leases_test_batch_validate_and_simulation(): void
     });
     assert($simStale['sent'] === []);
     assert($simStale['lines'] === [
-        'Vorprüfung hat den Stapel gestoppt: Reservierung geändert: device-1 · 10.0.1.1. Aktualisieren und erneut prüfen.',
+        'Vorprüfung hat den Stapel gestoppt: Lease geändert: device-1 · 10.0.1.1. Aktualisieren und erneut prüfen.',
     ]);
 }
 

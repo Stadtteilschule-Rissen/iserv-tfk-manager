@@ -141,7 +141,7 @@ function index_pair_confirm(array $request, string $user, string $iserv): never
         . '<dl><dt>Gerät</dt><dd>' . index_esc($device) . '</dd>'
         . '<dt>IServ-Benutzer</dt><dd>' . index_esc($user) . '</dd>'
         . '<dt>IServ</dt><dd>' . index_esc($iserv) . '</dd></dl>'
-        . '<p>Nach dem Koppeln kann die App mit Ihrem OPNsense-Zugang Reservierungen lesen und ändern, solange sie unter „Geräte“ nicht widerrufen wird.</p>'
+        . '<p>Nach dem Koppeln kann die App mit Ihrem OPNsense-Zugang Leases lesen und ändern, solange sie unter „Geräte“ nicht widerrufen wird.</p>'
         . '<form method="post" class="actions"><input type="hidden" name="csrf" value="' . index_esc($csrf) . '">'
         . '<button type="submit" name="action" value="confirm" class="primary">Koppeln</button>'
         . '<button type="submit" name="action" value="cancel" class="secondary">Abbrechen</button></form>';

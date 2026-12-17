@@ -27,7 +27,7 @@
     added: { label: 'Neu', cls: 'success' },
     conflict: { label: 'Konflikt', cls: 'warning' },
     duplicate: { label: 'Doppelt', cls: 'neutral' },
-    missing: { label: 'Nur vorhanden', cls: 'danger' },
+    missing: { label: 'Nur auf Firewall', cls: 'danger' },
     same: { label: 'Unverändert', cls: 'muted' }
   };
   var STATUS_ORDER = ['added', 'conflict', 'duplicate', 'missing', 'same'];
@@ -47,12 +47,12 @@
     {
       id: 'inventory', label: 'Inventarabgleich',
       title: 'Inventarabgleich',
-      desc: 'Inventar-CSV mit den Reservierungen auf der Firewall vergleichen, Unterschiede prüfen und als einen Stapel anwenden.'
+      desc: 'Inventar-CSV mit den statischen Leases auf der Firewall vergleichen, Unterschiede prüfen und als einen Stapel anwenden.'
     },
     {
       id: 'leases', label: 'Aktuelle Leases',
       title: 'Aktuelle Leases',
-      desc: 'Was die Firewall gerade vergeben hat: statische Reservierungen und dynamische Leases. Dynamische Leases in Reservierungen umwandeln oder beide Listen exportieren.'
+      desc: 'Was die Firewall gerade vergeben hat: statische und dynamische Leases. Dynamische Leases in statische Leases umwandeln oder beide Listen exportieren.'
     },
     {
       id: 'firewall', label: 'Firewall-Log',
@@ -1444,7 +1444,7 @@
       if (Number(u.clashes) > 0) {
         block.appendChild(el('div', {
           class: 'pool-warn',
-          text: u.clashes + ' reservierte Adressen werden dynamisch an andere Geräte vergeben.'
+          text: u.clashes + ' Adressen aus statischen Leases werden dynamisch an andere Geräte vergeben.'
         }));
       }
       if (Number(item.peak) > 0) {
@@ -2434,7 +2434,7 @@
           ['ip', 'IP belegt'],
           ['name', 'Name belegt'],
           ['mac', 'MAC belegt'],
-          ['exists', 'Bereits reserviert']
+          ['exists', 'Bereits als Lease vorhanden']
         ].forEach(function (pair) {
           var lease = r[pair[0]];
           if (lease) {
@@ -2477,7 +2477,7 @@
           var block = el('div', { class: 'target-block' });
           block.appendChild(el('div', {
             class: 'target-title',
-            text: 'Bestehende Reservierung aktualisieren · ' + leaseLabel(target)
+            text: 'Bestehendes Lease aktualisieren · ' + leaseLabel(target)
           }));
           block.appendChild(el('div', { class: 'mono small', text: leaseIp(target) + '   ' + leaseMac(target) }));
           var cbIp = el('input', { type: 'checkbox' });
@@ -2517,7 +2517,7 @@
           reviewSlot.appendChild(el('div', { class: 'text-danger lease-error', text: String(r.lease_error) }));
         }
       } else if (st.loadingReview) {
-        reviewSlot.appendChild(el('div', { class: 'muted', text: 'Prüfe Reservierungen…' }));
+        reviewSlot.appendChild(el('div', { class: 'muted', text: 'Prüfe Leases…' }));
       }
       if (st.loadingReview && r) {
         reviewSlot.appendChild(el('div', { class: 'muted small', text: 'Prüfe…' }));
@@ -2559,7 +2559,7 @@
       kindTabs.appendChild(tb);
       kindRefs.push({ value: value, btn: tb });
     }
-    addKindTab('static', 'Statische Reservierungen');
+    addKindTab('static', 'Statische Leases');
     addKindTab('dynamic', 'Dynamische Leases');
     content.appendChild(kindTabs);
 
@@ -2569,10 +2569,10 @@
     var staticCard = el('section', { class: 'card' });
     var staticCaption = el('span', { class: 'muted' });
     staticCard.appendChild(el('div', { class: 'card-head' },
-      el('h2', { class: 'card-title', text: 'Statische Reservierungen' }),
+      el('h2', { class: 'card-title', text: 'Statische Leases' }),
       staticCaption
     ));
-    var staticTabs = el('div', { class: 'tabs vlan-tabs', role: 'tablist', 'aria-label': 'VLAN statische Reservierungen' });
+    var staticTabs = el('div', { class: 'tabs vlan-tabs', role: 'tablist', 'aria-label': 'VLAN statische Leases' });
     var staticExportWrap = el('div', { class: 'toolbar wrap' });
     var staticExportBtns = [];
     vlans().forEach(function (v, i) {
@@ -2634,7 +2634,7 @@
       var snap = S.leases.snapshot;
       var managed = snap && Array.isArray(snap.managed) ? snap.managed : null;
       var rows = managed && Array.isArray(managed[activeTab]) ? managed[activeTab] : [];
-      staticCaption.textContent = rows.length + ' statische Reservierungen';
+      staticCaption.textContent = rows.length + ' statische Leases';
       Array.prototype.forEach.call(staticTabs.children, function (btn, i) {
         var active = i === activeTab;
         btn.classList.toggle('active', active);
@@ -2645,10 +2645,10 @@
       if (!snap) {
         staticTableSlot.appendChild(el('div', {
           class: 'empty-state',
-          text: S.leases.loading ? 'Lade…' : 'Keine statischen Reservierungen geladen.'
+          text: S.leases.loading ? 'Lade…' : 'Keine statischen Leases geladen.'
         }));
       } else if (!rows.length) {
-        staticTableSlot.appendChild(el('div', { class: 'empty-state', text: 'Keine statischen Reservierungen vorhanden.' }));
+        staticTableSlot.appendChild(el('div', { class: 'empty-state', text: 'Keine statischen Leases vorhanden.' }));
       } else {
         var stab = el('table', { class: 'data-table' });
         stab.appendChild(el('thead', null, el('tr', null,
@@ -2769,7 +2769,7 @@
       ];
     }));
     downloadFile(filename, out, 'text/csv;charset=utf-8');
-    toast('Statische Reservierungen exportiert.', 'success');
+    toast('Statische Leases exportiert.', 'success');
   }
 
   function exportDynamicCsv() {
@@ -2851,7 +2851,7 @@
       return refreshExistingReservations(S.inv.network);
     }));
     var exCard = el('section', { class: 'card source-card' },
-      el('div', { class: 'card-head' }, el('h2', { class: 'card-title', text: 'Aktuelle Reservierungen' })),
+      el('div', { class: 'card-head' }, el('h2', { class: 'card-title', text: 'Statische Leases auf der Firewall' })),
       exCaption,
       el('div', { class: 'card-actions' }, refreshBtn)
     );

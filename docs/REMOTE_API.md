@@ -120,7 +120,7 @@ Fehler: falsche Methode (z. B. `POST`) → HTTP 405 `method_not_allowed`; unbeka
    `redirect_uri` nicht auf den OAuth-Callback des Pakets setzen – der feste App-Callback bleibt
    `tfkmanager://pair`.
 5. Die deutschsprachige Bestätigungsseite zeigt Gerät, IServ-Benutzer und IServ-Adresse und
-   erklärt, dass die App mit dem OPNsense-Zugang des Benutzers Reservierungen lesen und ändern
+   erklärt, dass die App mit dem OPNsense-Zugang des Benutzers Leases lesen und ändern
    kann, bis sie unter „Geräte“ widerrufen wird. Sie enthält ein CSRF-geschütztes Formular
    (`POST /remote/pair`) mit den Buttons „Koppeln“ (`action=confirm`) und „Abbrechen“
    (`action=cancel`).
@@ -368,7 +368,7 @@ insbesondere:
   Verbindung erneut versuchen.
 - `uncertain: true`: Ergebnis eines Schreibvorgangs unklar; niemals automatisch wiederholen,
   Zustand neu laden und den Benutzer informieren.
-- `stale: true` (bei `batch/apply`): Live-Reservierungen haben sich geändert; vorbereiteter
+- `stale: true` (bei `batch/apply`): Live-Leases haben sich geändert; vorbereiteter
   Stapel wurde verworfen, neu vorbereiten.
 - `services`: aktuelle Dienstliste bei Fehlern von `services/action` bzw. unbekannter ID.
 - Weitere operationstypische Fehlertexte und Erfolgsformen siehe [`docs/API.md`](API.md).
@@ -473,11 +473,11 @@ HTTP 200).
 | `opnsense/login` | OPNsense-Anmeldung | `{"username": "...", "password": "..."}` |
 | `opnsense/disconnect` | OPNsense-Sitzung dieses Geräts trennen | `{}` |
 | `opnsense/forget` | Gespeicherte Zugangsdaten löschen | `{}` |
-| `leases/refresh` | Reservierungen, dynamische Leases und Pools laden | `{}` |
+| `leases/refresh` | Statische und dynamische Leases sowie Pools laden | `{}` |
 | `pools/save` | Adressbereiche je VLAN speichern | `{"ranges": [{"start": "...", "end": "..."}, ...]}` |
 | `pools/detect` | DHCP-Bereich aus OPNsense lesen | `{"iface": "lan"}` |
 | `pools/usage_csv` | Auslastungsverlauf als CSV | `{}` |
-| `inventory/compare` | Inventar mit Reservierungen vergleichen | `{"network": 0, "source": "csv"|"iserv", "text"?: "...", "text_b64"?: "...", "label"?: "..."}` |
+| `inventory/compare` | Inventar mit statischen Leases vergleichen | `{"network": 0, "source": "csv"|"iserv", "text"?: "...", "text_b64"?: "...", "label"?: "..."}` |
 | `batch/prepare` | Änderungsstapel vorbereiten | wie `inventory/compare` (CSV-Felder bzw. `source: "iserv"`) |
 | `batch/apply` | Stapel validieren und Probelauf starten oder einreihen | `{"selected": [ids], "dry_run": true|false}` |
 | `batch/run` | Eingereihten Stapel in Teilen ausführen | `{"max_steps"?: 1..50, "time_budget_ms"?: 2000..30000}` (siehe unten) |
@@ -513,8 +513,8 @@ Chunk-Ausführung der Remote-API verwenden:
    Vorgänge ausgeführt (Log nicht leer), wird dessen Verlauf vorher mit
    `Abgebrochen vor Vorgang X von Y (neuer Stapel vorbereitet).` abgeschlossen.
 2. `POST batch/apply` mit `{"selected": [choiceIds], "dry_run": false}` prüft die Auswahl gegen
-   einen frisch geladenen Live-Snapshot der Reservierungen. Weicht der Snapshot vom vorbereiteten
-   Stand ab, antwortet der Server mit HTTP 200 `{"ok":false,"stale":true,"error":"Reservierung geändert: ..."}`
+   einen frisch geladenen Live-Snapshot der statischen Leases. Weicht der Snapshot vom vorbereiteten
+   Stand ab, antwortet der Server mit HTTP 200 `{"ok":false,"stale":true,"error":"Lease geändert: ..."}`
    und verwirft den vorbereiteten Stapel. Andernfalls reiht er die Vorgänge ein (Reihenfolge:
    Löschungen, dann Aktualisierungen, dann Hinzufügungen), **schreibt noch nichts** und
    antwortet:

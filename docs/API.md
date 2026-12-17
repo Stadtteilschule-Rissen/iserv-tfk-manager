@@ -191,7 +191,7 @@ UTF-8 or Windows-1252 like the native app. →
 ```
 
 - `status` is one of `added` (Neu), `conflict` (Konflikt), `duplicate` (Doppelt),
-  `missing` (Nur vorhanden), `same` (Unverändert). `matches` lists the conflicting existing
+  `missing` (Nur auf Firewall), `same` (Unverändert). `matches` lists the conflicting existing
   reservations for `conflict`, otherwise `[]`.
 - `entries` includes the incoming rows plus `missing` existing rows. The frontend sorts by IP
   (`ip` as IPv4), filters by status/search, and lets the user export the visible rows as
@@ -245,7 +245,7 @@ and stores them in the session. Response:
 `POST api/batch/apply` body `{"selected": [choiceIds], "dry_run": true|false}`:
 
 - The server re-fetches a fresh live snapshot and validates the selected batch against it.
-  If the live reservations changed: `{ok:false, stale:true, error:"Reservierung geändert: ..."}`.
+  If the live reservations changed: `{ok:false, stale:true, error:"Lease geändert: ..."}`.
 - Dry run (`dry_run:true`): no writes; response
   `{ok:true, dry_run:true, total:N, lines:["Probelauf · <description>", ...]}`.
 - Live apply (`dry_run:false`): validates, queues the batch (deletions first, then updates, then
