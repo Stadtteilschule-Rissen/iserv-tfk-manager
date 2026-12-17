@@ -8,6 +8,7 @@ require_once __DIR__ . '/lib/iserv.php';
 require_once __DIR__ . '/lib/opnsense.php';
 require_once __DIR__ . '/lib/leases.php';
 require_once __DIR__ . '/lib/monitor.php';
+require_once __DIR__ . '/lib/devices.php';
 
 final class ApiError extends RuntimeException
 {
@@ -37,6 +38,7 @@ function api_session_payload(array $cfg, int $uid): array
         'ok' => true,
         'version' => TFK_VERSION,
         'iserv_user' => (string)($_SESSION['iserv_user'] ?? ''),
+        'remote_enabled' => !empty($cfg['remote_enabled']),
         'config' => [
             'opnsense_url' => (string)($cfg['opnsense_url'] ?? ''),
             'vlans' => array_map(static fn(array $v): array => ['label' => $v['label'], 'iface' => $v['iface'], 'aliases' => $v['aliases']], $vlans),
@@ -203,6 +205,84 @@ function api_draft_from_body(array $body, array $vlans): array
         'update_ip' => array_key_exists('update_ip', $body) ? (bool)$body['update_ip'] : true,
         'update_mac' => array_key_exists('update_mac', $body) ? (bool)$body['update_mac'] : true,
     ];
+}
+
+/** Execute one queued live-batch operation (shared by batch/next and remote batch/run). */
+function api_batch_next_step(array $cfg, int $uid, array $vlans): array
+{
+    if (empty($_SESSION['batch_exec']) || !is_array($_SESSION['batch_exec'])) {
+        throw new ApiError('Kein Stapel aktiv.');
+    }
+    $ex = &$_SESSION['batch_exec'];
+    $total = (int)$ex['total'];
+    if ((int)$ex['cursor'] >= $total || !empty($ex['halted'])) {
+        $log = $ex['log'] ?: ['Keine Vorgänge ausgeführt.'];
+        unset($_SESSION['batch_exec']);
+        api_record_history($log);
+        return ['done' => true, 'lines' => [], 'total' => $total];
+    }
+    $idx = (int)$ex['cursor'];
+    $op = $ex['ops'][$idx];
+    $state = leases_reservations_state($ex['current']);
+    foreach ($ex['outcomes'] as $oc) {
+        if (($oc['status'] ?? '') === 'ok') {
+            $state = leases_reservations_record($state, $ex['ops'][(int)$oc['index']]);
+        }
+    }
+    $opError = leases_reservations_check($state, $op);
+    $desc = leases_op_description($op);
+    $line = '';
+    if ($opError !== null) {
+        $line = 'Übersprungen · ' . $desc . ': ' . $opError;
+        $ex['outcomes'][] = ['index' => $idx, 'status' => 'skipped'];
+        $ex['cursor'] = $idx + 1;
+        $ex['log'][] = $line;
+    } else {
+        $change = leases_batch_change($op, (int)$ex['network'], $vlans);
+        if (($change['description'] ?? '') !== '') {
+            $desc = (string)$change['description'];
+        }
+        try {
+            $client = api_opn_client($cfg, $uid);
+            $client->applyChange((string)$change['path'], $change['body']);
+            $line = 'OK · ' . $desc;
+            $ex['outcomes'][] = ['index' => $idx, 'status' => 'ok'];
+            $ex['cursor'] = $idx + 1;
+            $ex['log'][] = $line;
+        } catch (OpnError $e) {
+            $msg = $e->getMessage();
+            $transport = str_contains($msg, 'OPNsense-Anfrage fehlgeschlagen')
+                || str_contains($msg, 'OPNsense-Zertifikat')
+                || str_contains($msg, 'OPNsense-Adresse')
+                || str_contains($msg, 'OPNsense ist in den Einstellungen');
+            if ($e->uncertain) {
+                $remaining = $total - $idx - 1;
+                $line = 'Unbestätigt · ' . $desc . ': ' . $msg . '. ' . $remaining . ' verbleibende Vorgänge übersprungen.';
+                $ex['outcomes'][] = ['index' => $idx, 'status' => 'uncertain'];
+                $ex['halted'] = true;
+                $ex['cursor'] = $total;
+                $ex['log'][] = $line;
+            } elseif ($e->needsLogin || $transport) {
+                $line = 'Abgebrochen · ' . $desc . ': ' . $msg . ' Restliche Vorgänge übersprungen.';
+                $ex['outcomes'][] = ['index' => $idx, 'status' => 'skipped'];
+                $ex['halted'] = true;
+                $ex['cursor'] = $total;
+                $ex['log'][] = $line;
+            } else {
+                $line = 'Abgelehnt · ' . $desc . ': ' . $msg;
+                $ex['outcomes'][] = ['index' => $idx, 'status' => 'rejected'];
+                $ex['cursor'] = $idx + 1;
+                $ex['log'][] = $line;
+            }
+        }
+    }
+    $done = ((int)$ex['cursor'] >= $total) || !empty($ex['halted']);
+    if ($done) {
+        $log = $ex['log'];
+        unset($_SESSION['batch_exec']);
+        api_record_history($log);
+    }
+    return ['done' => $done, 'lines' => [$line], 'total' => $total];
 }
 
 function api_dispatch(string $path, array $body, array $cfg, int $uid): array
@@ -479,81 +559,53 @@ function api_dispatch(string $path, array $body, array $cfg, int $uid): array
             return ['dry_run' => false, 'total' => count($ops)];
         }
 
-        case 'batch/next': {
+        case 'batch/next':
+            return api_batch_next_step($cfg, $uid, tfk_vlans($cfg));
+
+        case 'batch/run': {
             if (empty($_SESSION['batch_exec']) || !is_array($_SESSION['batch_exec'])) {
                 throw new ApiError('Kein Stapel aktiv.');
             }
+            $maxSteps = (int)($body['max_steps'] ?? 10);
+            if ($maxSteps < 1) {
+                $maxSteps = 1;
+            } elseif ($maxSteps > 50) {
+                $maxSteps = 50;
+            }
+            $budgetMs = (int)($body['time_budget_ms'] ?? 12000);
+            if ($budgetMs < 2000) {
+                $budgetMs = 2000;
+            } elseif ($budgetMs > 30000) {
+                $budgetMs = 30000;
+            }
             $vlans = tfk_vlans($cfg);
-            $ex = &$_SESSION['batch_exec'];
-            $total = (int)$ex['total'];
-            if ((int)$ex['cursor'] >= $total || !empty($ex['halted'])) {
-                $log = $ex['log'] ?: ['Keine Vorgänge ausgeführt.'];
-                unset($_SESSION['batch_exec']);
-                api_record_history($log);
-                return ['done' => true, 'lines' => [], 'total' => $total];
-            }
-            $idx = (int)$ex['cursor'];
-            $op = $ex['ops'][$idx];
-            $state = leases_reservations_state($ex['current']);
-            foreach ($ex['outcomes'] as $oc) {
-                if (($oc['status'] ?? '') === 'ok') {
-                    $state = leases_reservations_record($state, $ex['ops'][(int)$oc['index']]);
+            $total = (int)($_SESSION['batch_exec']['total'] ?? 0);
+            $start = microtime(true);
+            $lines = [];
+            $done = false;
+            $steps = 0;
+            while ($steps < $maxSteps) {
+                $step = api_batch_next_step($cfg, $uid, $vlans);
+                $lines = array_merge($lines, $step['lines']);
+                $steps++;
+                $done = (bool)$step['done'];
+                if ($done) {
+                    break;
+                }
+                if (((microtime(true) - $start) * 1000.0) >= $budgetMs) {
+                    break;
                 }
             }
-            $opError = leases_reservations_check($state, $op);
-            $desc = leases_op_description($op);
-            $line = '';
-            if ($opError !== null) {
-                $line = 'Übersprungen · ' . $desc . ': ' . $opError;
-                $ex['outcomes'][] = ['index' => $idx, 'status' => 'skipped'];
-                $ex['cursor'] = $idx + 1;
-                $ex['log'][] = $line;
-            } else {
-                $change = leases_batch_change($op, (int)$ex['network'], $vlans);
-                if (($change['description'] ?? '') !== '') {
-                    $desc = (string)$change['description'];
-                }
-                try {
-                    $client = api_opn_client($cfg, $uid);
-                    $client->applyChange((string)$change['path'], $change['body']);
-                    $line = 'OK · ' . $desc;
-                    $ex['outcomes'][] = ['index' => $idx, 'status' => 'ok'];
-                    $ex['cursor'] = $idx + 1;
-                    $ex['log'][] = $line;
-                } catch (OpnError $e) {
-                    $msg = $e->getMessage();
-                    $transport = str_contains($msg, 'OPNsense-Anfrage fehlgeschlagen')
-                        || str_contains($msg, 'OPNsense-Zertifikat')
-                        || str_contains($msg, 'OPNsense-Adresse')
-                        || str_contains($msg, 'OPNsense ist in den Einstellungen');
-                    if ($e->uncertain) {
-                        $remaining = $total - $idx - 1;
-                        $line = 'Unbestätigt · ' . $desc . ': ' . $msg . '. ' . $remaining . ' verbleibende Vorgänge übersprungen.';
-                        $ex['outcomes'][] = ['index' => $idx, 'status' => 'uncertain'];
-                        $ex['halted'] = true;
-                        $ex['cursor'] = $total;
-                        $ex['log'][] = $line;
-                    } elseif ($e->needsLogin || $transport) {
-                        $line = 'Abgebrochen · ' . $desc . ': ' . $msg . ' Restliche Vorgänge übersprungen.';
-                        $ex['outcomes'][] = ['index' => $idx, 'status' => 'skipped'];
-                        $ex['halted'] = true;
-                        $ex['cursor'] = $total;
-                        $ex['log'][] = $line;
-                    } else {
-                        $line = 'Abgelehnt · ' . $desc . ': ' . $msg;
-                        $ex['outcomes'][] = ['index' => $idx, 'status' => 'rejected'];
-                        $ex['cursor'] = $idx + 1;
-                        $ex['log'][] = $line;
-                    }
-                }
+            $doneSteps = $total;
+            if (!$done && !empty($_SESSION['batch_exec']) && is_array($_SESSION['batch_exec'])) {
+                $doneSteps = (int)($_SESSION['batch_exec']['cursor'] ?? 0);
             }
-            $done = ((int)$ex['cursor'] >= $total) || !empty($ex['halted']);
-            if ($done) {
-                $log = $ex['log'];
-                unset($_SESSION['batch_exec']);
-                api_record_history($log);
-            }
-            return ['done' => $done, 'lines' => [$line], 'total' => $total];
+            return [
+                'done' => $done,
+                'lines' => $lines,
+                'total' => $total,
+                'progress' => ['done_steps' => $doneSteps, 'total' => $total],
+            ];
         }
 
         case 'batch/cancel': {
@@ -616,6 +668,19 @@ function api_dispatch(string $path, array $body, array $cfg, int $uid): array
         // --- History ------------------------------------------------------------
         case 'history/list':
             return ['entries' => state_history()];
+
+        // --- Paired devices (remote executor) -----------------------------------
+        case 'devices/list':
+            return ['devices' => devices_list_for_user($uid)];
+
+        case 'devices/revoke': {
+            $id = is_string($body['id'] ?? null) ? (string)$body['id'] : '';
+            if ($id === '' || !preg_match('/^[a-f0-9]{24}$/', $id) || !devices_revoke($id, $uid)) {
+                throw new ApiError('Gerät nicht gefunden.');
+            }
+            devices_destroy_state($id);
+            return ['revoked' => true];
+        }
 
         // --- Monitoring: firewall log -------------------------------------------
         case 'firewall/poll': {

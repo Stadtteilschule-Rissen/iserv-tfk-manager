@@ -1711,6 +1711,43 @@ select.input {
 }
 
 /* --------------------------------------------------------------------------
+   Devices modal
+   -------------------------------------------------------------------------- */
+
+.device-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.device-item {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--content-alt);
+  padding: 10px 12px;
+}
+
+.device-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  margin-bottom: 4px;
+}
+
+.device-item .device-name {
+  font-weight: 700;
+  font-size: 14.5px;
+  overflow-wrap: anywhere;
+}
+
+.device-item .kv-row {
+  padding: 4px 0;
+}
+
+/* --------------------------------------------------------------------------
    Responsive
    -------------------------------------------------------------------------- */
 

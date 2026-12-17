@@ -28,6 +28,15 @@ Rules:
   only happens when there are no usable saved credentials or OPNsense rejected them.
 - All user-visible texts are German.
 
+## Remote API
+
+The package also exposes a remote executor API for the iPad app under
+`https://<iserv>/tfk-manager/remote-api/v1/` (device pairing and Bearer tokens instead of the
+browser session/CSRF header); see [`docs/REMOTE_API.md`](REMOTE_API.md). It shares the operation
+payloads and response shapes documented here and additionally offers `batch/run` for chunked
+batch execution. Browser-only endpoints that are not remote routes are `devices/list`,
+`devices/revoke` and the `batch/next` loop used by the web frontend.
+
 ## Session / OPNsense login
 
 `GET api/session` →
@@ -35,8 +44,9 @@ Rules:
 ```json
 {
   "ok": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "iserv_user": "muster",
+  "remote_enabled": false,
   "config": {
     "opnsense_url": "https://10.6.168.2:81",
     "vlans": [{"label": "Grünes Netz", "iface": "lan", "aliases": ["lan", "Gruen"]}, {"label": "BYOD", "iface": "opt4", "aliases": ["opt4", "WLANBYOD"]}, {"label": "Peripherie", "iface": "opt10", "aliases": ["opt10", "Peripherie"]}]
@@ -53,7 +63,8 @@ Rules:
 `opnsense.connected` means this browser session already has OPNsense cookies.
 `username` is the remembered OPNsense username (or `null`); `saved` says whether encrypted
 credentials exist for this IServ user; `disconnected` is `true` after *Trennen* in this browser
-session.
+session. `remote_enabled` mirrors the IServ setting `TfkmanagerRemoteEnabled` (whether the
+remote executor API for the iPad app is enabled); it does not restrict the browser API.
 
 On app start:
 
@@ -260,6 +271,21 @@ and stores them in the session. Response:
 - Writes are sent at most once: a rejected write is reported and the batch continues; an
   uncertain write stops the batch (remaining operations are skipped, not sent).
 
+`POST api/batch/run` body `{"max_steps": 10, "time_budget_ms": 12000}` (both optional):
+
+- Runs queued live-batch steps with the same per-step logic as `batch/next` in chunks. `max_steps`
+  defaults to 10 and is clamped to 1..50; `time_budget_ms` defaults to 12000 and is clamped to
+  2000..30000 (values are read as integers). Each call runs at least one step while a queue is
+  active and checks the time budget after each step, so a call may exceed the budget by one write.
+- Response: `{ok:true, done:bool, lines:[...], total:N, progress:{done_steps:N, total:N}}`.
+  `lines` contains the German report lines of the executed steps (same formats as `batch/next`;
+  e.g. `{"ok":true,"done":false,"lines":["OK · ..."],"total":3,"progress":{"done_steps":1,"total":3}}`).
+  `progress.done_steps` is the current cursor, or `total` when `done` is true. Stop looping when
+  `done:true`; a finished/halted batch records its one history entry and clears the queue.
+- No active queue → `{ok:false, error:"Kein Stapel aktiv."}`.
+- This chunk loop is the contract used by the remote API (see `docs/REMOTE_API.md`); the web
+  frontend keeps using `batch/next` (one write per request).
+
 `POST api/batch/cancel` body `{}` → stops a queued live batch between steps, records the history
 entry including „Abgebrochen vor Vorgang X von Y.“ and clears the queue → `{ok:true,
 lines:["Abgebrochen vor Vorgang X von Y."]}`; no queue → `{ok:false, error:"Kein Stapel aktiv."}`.
@@ -312,6 +338,47 @@ after both success and failure.
 `POST api/history/list` body `{}` → `{ok:true, entries:[{"timestamp":"2026-12-17T14:00:00+01:00","user":"muster","text":"..."}]}`
 newest first. `text` is the recorded lines joined with `\n`. The frontend shows entries grouped
 (newest expandable) and offers exporting a single entry as `run-log.txt`.
+
+## Paired devices (browser API)
+
+These endpoints are called by the „Geräte“ modal in the status bar. They require the browser
+session and the `X-TFK-CSRF` header like every other browser POST, and they are not remote routes
+(see [`docs/REMOTE_API.md`](REMOTE_API.md) for device pairing, tokens and `device/revoke`).
+
+`POST api/devices/list` body `{}` → `{ok:true, devices:[...]}` with the logged-in IServ user's
+paired devices, newest first (`created_at` descending, `id` descending tie-break):
+
+```json
+{
+  "ok": true,
+  "devices": [
+    {
+      "id": "0123456789abcdef01234567",
+      "device_name": "iPad Testgerät",
+      "iserv_user": "muster",
+      "created_at": "2026-12-17T10:00:00Z",
+      "last_seen_at": null,
+      "access_expires_at": "2026-12-24T10:00:00Z",
+      "refresh_expires_at": "2027-03-17T10:00:00Z"
+    }
+  ]
+}
+```
+
+Records whose `refresh_expires_at` has passed are removed and omitted. `last_seen_at` is `null`
+until the device authenticates with its access token and is updated at most about once per minute
+(55 s minimum interval). All timestamps are UTC ISO strings; `device_name` defaults to `Gerät`.
+
+`POST api/devices/revoke` body `{"id":"<24 lowercase hex>"}` → checks ownership by IServ user and
+deletes the device record plus its per-device server state (OPNsense cookies and prepared/
+executing batch), so both tokens stop working immediately → `{ok:true, revoked:true}`. Unknown,
+malformed or other user's id → HTTP 200 `{ok:false, error:"Gerät nicht gefunden."}`.
+
+UI: the status bar button „Geräte“ opens a modal listing paired devices with name, created
+(„Erstellt:“), last seen („Zuletzt gesehen:“, „noch nie“ when `null`) and access valid until
+(„Zugang gültig bis:“), plus a „Zugang widerrufen“ button with a confirmation view („Gerät
+„<name>“ wirklich widerrufen? Die App muss danach neu gekoppelt werden.“). When the remote API is
+disabled, a warning banner explains how to enable `TfkmanagerRemoteEnabled` and run `iservchk`.
 
 ## Monitoring
 
@@ -412,7 +479,7 @@ destinations, unknown private addresses), plus the „Auslastung der Adressberei
 - Sidebar navigation: Inventarabgleich, Aktuelle Leases, Firewall-Log, Dienste, Systemlog,
   Netzwerkaktivität, Verlauf, Updates. Status bar: connection chip
   („Verbunden als <OPNsense-Benutzer>“), fullest pool chip („<Label> zu <N> % belegt“) when a
-  pool has usage, version `v<version>`, and buttons „Trennen“ / „Zugangsdaten löschen“.
+  pool has usage, version `v<version>`, and buttons „Geräte“ / „Trennen“ / „Zugangsdaten löschen“.
 - Login screen: appliance URL from `config.opnsense_url`, username prefilled, password field,
   button „Anmelden“; note that credentials are stored encrypted for the IServ user for automatic
   login; error banner; when `saved` is true also „Mit gespeicherten Zugangsdaten verbinden“.

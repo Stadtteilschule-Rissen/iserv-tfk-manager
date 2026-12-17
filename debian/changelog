@@ -1,3 +1,13 @@
+iserv-tfk-manager (1.1.0) stable; urgency=medium
+
+  * Remote-API für die iPad-App: Gerätekopplung über die IServ-Anmeldung,
+    widerrufbare Geräte-Token mit Rotation, vollständige OPNsense-Operationen
+    und chunked Batch-Ausführung für langsame Verbindungen.
+  * Neue Einstellung TfkmanagerRemoteEnabled (standardmäßig aus) und
+    Geräteverwaltung mit Widerruf im Web-Frontend.
+
+ -- Stadtteilschule Rissen <noreply@campus-rissen.de>  Thu, 17 Dec 2026 18:00:00 +0100
+
 iserv-tfk-manager (1.0.0) stable; urgency=medium
 
   * Erstes Debian-Paket: TFK Manager als IServ-Anwendung unter

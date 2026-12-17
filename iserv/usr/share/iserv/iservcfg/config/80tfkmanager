@@ -28,3 +28,9 @@ description	Gruppen, die den Navigationseintrag „TFK Manager“ sehen (Gruppen
 group		Modul: TFK Manager
 type		array
 default		()
+TfkmanagerRemoteEnabled:
+name		Remote-API für die iPad-App
+description	Remote-Ausführung für die iPad-App erlauben (1 = ja, 0 = nein). Bei 1 können berechtigte IServ-Benutzer Geräte koppeln; die Remote-API ist sonst gesperrt.
+group		Modul: TFK Manager
+type		string
+default		0

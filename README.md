@@ -4,7 +4,8 @@ TFK Manager als IServ-Anwendung: zeigt und verwaltet DHCP-Leases und statische R
 eines OPNsense-Schulnetzes direkt im Browser unter `https://<iserv>/tfk-manager/`.
 
 Die Oberfläche ist deutschsprachig und spricht direkt mit der OPNsense-Firewall (kein
-delegierter Servermodus, kein Webfilter).
+delegierter Servermodus, kein Webfilter). Ab Version 1.1.0 kann die iPad-App die IServ-Instanz
+zusätzlich über eine Remote-API als Remote-Ausführer nutzen.
 
 ## Funktionen
 
@@ -28,6 +29,10 @@ delegierter Servermodus, kein Webfilter).
 - **Updates:** OPNsense-Version, Betriebszeit, Paketänderungen und Konfigurationsverlauf.
 - **OPNsense-Zugangsdaten:** werden je IServ-Benutzer verschlüsselt gespeichert und können
   getrennt bzw. gelöscht werden.
+- **Remote-API für die iPad-App (ab Version 1.1.0):** Gerätekopplung per
+  `ASWebAuthenticationSession` und PKCE (`tfkmanager://pair`), Geräteverwaltung mit Widerruf
+  unter „Geräte“ sowie dieselben OPNsense-Operationen wie in der Web-Oberfläche – auch als
+  Stapel in Teilen für langsame Verbindungen. Details: [docs/REMOTE_API.md](docs/REMOTE_API.md).
 
 ## Wie es funktioniert
 
@@ -44,7 +49,12 @@ delegierter Servermodus, kein Webfilter).
 - Konfiguration und Geheimnisse kommen über systemd-Credentials: OAuth-Client (`oauth`),
   `/etc/tfkmanager/trust.php` (`trust`) und `/etc/tfkmanager/secret.key` (`secret`).
 - `/var/lib/iserv-tfk-manager` (Modus 0700, `StateDirectory=iserv-tfk-manager`) enthält
-  `pools.json`, `usage.csv`, `history.jsonl` und `credentials/<uid>.json`.
+  `pools.json`, `usage.csv`, `history.jsonl`, `credentials/<uid>.json` sowie `devices/` und
+  `pairing/` (Token- und Kopplungscode-Hashes, Dateien Modus 0600).
+- Die Remote-API liegt unter `https://<iserv>/tfk-manager/remote-api/v1/`, die Kopplungsseite
+  unter `/tfk-manager/remote/pair`. Sie nutzt denselben vertraulichen IServ-OAuth-Client wie
+  die Browser-Anmeldung; das Client-Secret bleibt serverseitig. Pro Gerät führt der Dienst eine
+  eigene serverseitige Session (`TFKREMOTE`) für OPNsense-Cookies und Stapel.
 
 ## Installation als Paket (Verwaltung > Pakete)
 
@@ -85,8 +95,130 @@ Die Einstellungen werden von `iservchk` in die nicht-geheime Datei `/etc/tfkmana
 | `TfkmanagerAllowedGroups` | `allowed_groups` | IServ-Gruppenkonten oder Gruppennamen, die die Seite nutzen dürfen | `admins`, `domain.admins` (Admins und Domain Admins) |
 | `TfkmanagerAllowedRoles` | `allowed_roles` | zusätzliche IServ-Rollen, die die Seite nutzen dürfen (optional) | leer |
 | `TfkmanagerMenuGroups` | – | Navigationseintrag sichtbar für (Gruppenkonto oder Name); leer = unter Verwaltung > Navigation pflegen, sonst bei jedem `iservchk` überschreiben | leer |
+| `TfkmanagerRemoteEnabled` | `remote_enabled` | Remote-API für die iPad-App erlauben (`1` = an, `0` = aus) | `0` |
 
-`base_url`, `iserv_url` und `db_user` (`tfkmanager`) ergänzt der Generator automatisch.
+`base_url`, `iserv_url` und `db_user` (`tfkmanager`) ergänzt der Generator automatisch;
+`TfkmanagerRemoteEnabled` wird als boolesches `remote_enabled` geschrieben (`1`/`true`/`yes`/`on`
+= `true`, `0`/`false`/`no`/`off` = `false`).
+
+## Remote-API für die iPad-App
+
+Ab Version 1.1.0 kann die iPad-App die IServ-Instanz als Remote-Ausführer nutzen, wenn die
+OPNsense-Firewall aus dem mobilen Netz nicht direkt erreichbar ist. Die vollständige
+Schnittstellenspezifikation für die App-Entwicklung steht in
+[docs/REMOTE_API.md](docs/REMOTE_API.md).
+
+### Aktivieren
+
+Die Funktion ist standardmäßig ausgeschaltet. In **Verwaltung > Einstellungen > Modul: TFK
+Manager** die Einstellung `TfkmanagerRemoteEnabled` auf `1` setzen (akzeptiert werden
+`1`/`true`/`yes`/`on`; `0`/`false`/`no`/`off` schalten aus) und anschließend `iservchk` ausführen.
+Der Generator schreibt daraus den booleschen Schlüssel `remote_enabled` nach
+`/etc/tfkmanager/config.php`. Ist die Funktion aus, liefert `/remote-api/v1/meta`
+`"remote_enabled": false`, die Kopplungsseite antwortet mit HTTP 403 und alle übrigen
+Remote-Endpunkte mit HTTP 403 `remote_disabled`; die Web-Oberfläche im Browser bleibt unverändert
+nutzbar.
+
+Berechtigt sind dieselben IServ-Gruppen und -Rollen wie für die Web-Oberfläche
+(`TfkmanagerAllowedGroups`/`TfkmanagerAllowedRoles`) und nur aktive IServ-Konten. Bei jeder
+Remote-Anfrage wird die Berechtigung des IServ-Benutzers erneut geprüft; wird ihm der Zugriff
+entzogen, antwortet die API mit HTTP 403 `forbidden`. Die OPNsense-Benutzerrechte gelten
+unverändert, und die App verwendet den OPNsense-Zugang des angemeldeten IServ-Benutzers.
+
+### Koppeln
+
+Die App öffnet die Kopplungsseite mit `ASWebAuthenticationSession` unter
+`GET <pair_url>?redirect_uri=tfkmanager://pair&state=<state>&code_challenge=<43 Zeichen Base64url, S256>&code_challenge_method=S256&device_name=<optional>`
+(`pair_url` ist `https://<iserv>/tfk-manager/remote/pair`). Besteht noch keine IServ-Anmeldung,
+leitet die Kopplungsseite über die IServ-OAuth-Anmeldung des Pakets zurück zu `/remote/pair`;
+das Confidential-Client-Secret des Pakets bleibt dabei serverseitig und wird nie an die App
+ausgegeben. `TFK_PAIR_REDIRECT_URI` ist fest auf `tfkmanager://pair` eingestellt.
+
+Die deutsche Bestätigungsseite zeigt Gerät, IServ-Benutzer und IServ und fragt mit den Buttons
+„Koppeln“ und „Abbrechen“ (CSRF-geschützter POST). „Koppeln“ erzeugt einen einmaligen
+Kopplungscode (120 s gültig, nur als Hash gespeichert, an PKCE gebunden) und leitet zurück zu
+`tfkmanager://pair?code=<code>&state=<state>`; „Abbrechen“ leitet zu
+`tfkmanager://pair?error=access_denied&state=<state>` um. Ungültige Parameter zeigen eine
+HTML-Fehlerseite mit HTTP 400, eine deaktivierte Remote-Funktion eine HTML-Seite mit HTTP 403.
+Die App tauscht den Code anschließend per `POST <api_base>/device/token` mit `code` und
+`code_verifier` gegen Tokens.
+
+### Meta-Endpunkt und URLs
+
+`GET <api_base>/meta` ist ohne Anmeldung erreichbar (nur GET, funktioniert auch bei
+deaktivierter Remote-Funktion) und liefert die Basis-URLs sowie den Aktivierungsstatus:
+
+```json
+{
+  "ok": true,
+  "product": "iserv-tfk-manager",
+  "version": "1.1.0",
+  "instance": "https://iserv.schule.de",
+  "remote_enabled": true,
+  "api_base": "https://iserv.schule.de/tfk-manager/remote-api/v1",
+  "pair_url": "https://iserv.schule.de/tfk-manager/remote/pair"
+}
+```
+
+Die URLs werden aus `config.base_url` abgeleitet (üblich ist der Pfad `/tfk-manager`); die App
+sollte die Werte aus `meta` verwenden. Die Operationsendpunkte unter `<api_base>/…` entsprechen
+den Browser-Aufrufen aus [docs/API.md](docs/API.md) (gleiche JSON-Nutzlasten und Antworten) und
+benötigen `Authorization: Bearer <access_token>` sowie POST mit JSON. Für langsame Verbindungen
+liefert `batch/apply` nur den geplanten Stapel; die App führt ihn in Teilen mit `batch/run`
+(`max_steps` 1–50, Standard 10; `time_budget_ms` 2000–30000, Standard 12000) bis `done: true`
+aus und kann zwischen Teilen mit `batch/cancel` abbrechen. Die Web-Oberfläche nutzt weiterhin
+`batch/next` (ein Schreibvorgang pro Anfrage).
+
+### Tokens und Widerruf
+
+`device/token` und `device/refresh` liefern ein Zugriffstoken (7 Tage,
+`DEVICES_ACCESS_TTL=604800` Sekunden) und ein Refresh-Token (90 Tage,
+`DEVICES_REFRESH_TTL=7776000` Sekunden). Beide sind opake 43-stellige
+Base64url-Zeichenketten (256 Bit Zufall), werden serverseitig nur als SHA-256-Hash gespeichert
+und nur einmal im Klartext ausgegeben. Beim Refresh werden beide Tokens rotiert; altes
+Access- und altes Refresh-Token sind sofort ungültig, die Geräte-ID bleibt gleich. Vor der
+Rotation prüft das Paket erneut die IServ-Berechtigung. Abgelaufene Access-Tokens beantworten
+die Operationsendpunkte mit HTTP 401 `token_expired` – die App ruft dann einmal `device/refresh`
+auf und wiederholt die Anfrage. Bei `token_invalid`, `refresh_invalid` oder `forbidden` ist eine
+erneute Kopplung nötig.
+
+Geräte und Kopplungscodes liegen unter `/var/lib/iserv-tfk-manager/devices/` bzw.
+`/var/lib/iserv-tfk-manager/pairing/` (nur Hashes, Dateimodus 0600). Angemeldete Geräte listet
+die Web-Oberfläche über die Schaltfläche „Geräte“ in der Statusleiste (Modal mit Name, Erstellt,
+Zuletzt gesehen, Zugang gültig bis und „Zugang widerrufen“ mit Rückfrage; bei deaktivierter
+Remote-API mit Warnhinweis). Ein Widerruf löscht den Geräteeintrag und den gerätegebundenen
+Serverzustand sofort; die App muss sich neu koppeln. Die App kann ihr eigenes Gerät auch über
+`POST <api_base>/device/revoke` widerrufen. Die Browser-Endpunkte `api/devices/list` und
+`api/devices/revoke` sind nur mit Browser-Sitzung und CSRF-Token erreichbar und keine
+Remote-Routen.
+
+### Zugang, OPNsense-Zugangsdaten und Zustand
+
+Die App nutzt denselben OPNsense-Zugang wie die Web-Oberfläche: `opnsense/login` meldet an der
+OPNsense an und speichert die Zugangsdaten verschlüsselt für den IServ-Benutzer unter
+`/var/lib/iserv-tfk-manager/credentials/<uid>.json` (gemeinsam mit der Web-Oberfläche).
+`opnsense/disconnect` beendet nur die OPNsense-Sitzung des aktuellen Geräts und behält die
+gespeicherten Zugangsdaten; `opnsense/forget` löscht die gespeicherten Zugangsdaten des
+IServ-Benutzers (auch für die Web-Oberfläche). Die TLS-Prüfung zur OPNsense nutzt das
+Systemvertrauen bzw. die CA aus `/etc/tfkmanager/trust.php`.
+
+Jedes Gerät hat einen eigenen serverseitigen Zustand (OPNsense-Sitzungscookies und
+vorbereiteter/laufender Stapel), der getrennt von der Browser-Sitzung unter einer
+gerätegebundenen PHP-Session (`TFKREMOTE`, ohne Cookies an den Client) liegt, einen Token-Refresh
+überdauert und beim Widerruf gelöscht wird. `last_seen_at` wird höchstens etwa einmal pro Minute
+aktualisiert.
+
+### Direkt zuerst, Remote als Rückfallweg
+
+Die iPad-App kann zuerst die direkte OPNsense-Verbindung im Schulnetz versuchen und nur bei
+Nichterreichbarkeit auf die konfigurierte IServ-Instanz als Remote-Ausführer zurückfallen. Vor
+der Kopplung fragt sie `GET <api_base>/meta` ab (funktioniert ohne Token und meldet
+`remote_enabled`); die Antwort liefert `instance`, `api_base` und `pair_url`. Die App speichert
+Tokens im Keychain und protokolliert niemals Tokens, Kopplungscodes oder PKCE-Verifier. Bei
+`token_expired` ruft sie einmal `device/refresh` und wiederholt die Anfrage; bei `token_invalid`,
+`refresh_invalid` oder `forbidden` koppelt sie neu; bei `remote_disabled` zeigt sie an, dass der
+Remote-Zugriff auf dem IServ deaktiviert ist. Das Redirect-Schema muss exakt `tfkmanager://pair`
+sein.
 
 ## Dateien und Schlüssel
 
@@ -101,7 +233,9 @@ Die Einstellungen werden von `iservchk` in die nicht-geheime Datei `/etc/tfkmana
   Zufallsbytes erzeugt und bei Upgrades beibehalten. Nicht verlieren oder austauschen, sonst
   müssen die gespeicherten OPNsense-Anmeldungen neu eingegeben werden.
 - `/var/lib/iserv-tfk-manager/` – Zustandsdaten des Dienstes (`pools.json`, `usage.csv`,
-  `history.jsonl`, verschlüsselte Zugangsdaten unter `credentials/<uid>.json`).
+  `history.jsonl`, verschlüsselte Zugangsdaten unter `credentials/<uid>.json`, gekoppelte
+  Geräte unter `devices/` und Kopplungscodes unter `pairing/`; Token- und Code-Hashes,
+  Dateien Modus 0600).
 - `/usr/share/iserv-tfk-manager/` – Anwendungsdateien, darunter `trust.example.php`.
 
 Beim Entfernen des Pakets werden OAuth-Client und Navigationseintrag aufgeräumt; erst beim
@@ -124,6 +258,9 @@ der Systembenutzer.
   im Verlauf.
 - Der Dienst läuft mit `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`
   und eigenem Zustandsverzeichnis.
+- Die Remote-API nutzt dieselbe IServ-Berechtigungsprüfung, widerrufbare, nur als Hash
+  gespeicherte Geräte-Tokens und den OPNsense-Zugang des jeweiligen IServ-Benutzers; das
+  OAuth-Client-Secret bleibt serverseitig.
 
 ## Tests
 

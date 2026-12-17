@@ -157,6 +157,7 @@
     screen: 'boot',
     version: '',
     iservUser: '',
+    remoteEnabled: false,
     config: { opnsense_url: '', vlans: [] },
     opnsense: { connected: false, username: null, saved: false, disconnected: false },
     connected: false,
@@ -570,6 +571,7 @@
     if (!sess) return;
     S.version = sess.version !== null && sess.version !== undefined ? String(sess.version) : '';
     S.iservUser = sess.iserv_user !== null && sess.iserv_user !== undefined ? String(sess.iserv_user) : '';
+    S.remoteEnabled = sess.remote_enabled === true;
     if (sess.config && typeof sess.config === 'object') {
       S.config = {
         opnsense_url: sess.config.opnsense_url ? String(sess.config.opnsense_url) : '',
@@ -593,6 +595,7 @@
     if (!s || !s.ok || S.connected) return;
     if (s.version !== null && s.version !== undefined) S.version = String(s.version);
     if (s.iserv_user !== null && s.iserv_user !== undefined) S.iservUser = String(s.iserv_user);
+    S.remoteEnabled = s.remote_enabled === true;
     if (s.config && typeof s.config === 'object') {
       S.config = {
         opnsense_url: s.config.opnsense_url ? String(s.config.opnsense_url) : '',
@@ -896,6 +899,11 @@
     }
 
     right.appendChild(el('span', { class: 'version-chip muted', text: 'v' + (S.version || '') }));
+    var devicesBtn = mkButton('Geräte', {
+      cls: 'secondary small',
+      onclick: function () { openDevicesModal(); }
+    });
+    setBtnState(devicesBtn, S.statusBusy, false);
     var disBtn = mkButton('Trennen', {
       cls: 'secondary small',
       onclick: function () { return disconnectOpn(); }
@@ -906,7 +914,7 @@
       onclick: function () { openForgetModal(); }
     });
     setBtnState(forgetBtn, S.statusBusy, S.statusBusy && S.statusBusyAction === 'forget');
-    right.append(disBtn, forgetBtn);
+    right.append(devicesBtn, disBtn, forgetBtn);
     bar.append(left, right);
   }
 
@@ -974,6 +982,195 @@
     }));
     m.foot.append(cancelBtn, confirmBtn);
     sync();
+  }
+
+  function deviceDisplayName(d) {
+    var n = d && d.device_name !== null && d.device_name !== undefined ? String(d.device_name).trim() : '';
+    return n || 'Unbenanntes Gerät';
+  }
+
+  function formatDeviceTime(value) {
+    if (value === null || value === undefined || value === '') return '–';
+    var raw = String(value);
+    var date = new Date(raw);
+    if (isNaN(date.getTime())) return raw;
+    try {
+      return date.toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' });
+    } catch (e) {
+      return raw;
+    }
+  }
+
+  function openDevicesModal() {
+    if (S.statusBusy) return;
+    var st = {
+      devices: null, loading: false, error: '',
+      view: 'list', pendingDevice: null, revoking: false, revokeError: '',
+      seq: 0, closed: false
+    };
+    var m = openModal({
+      title: 'Geräte',
+      canClose: function () { return !st.revoking; },
+      onClose: function () { st.closed = true; }
+    });
+
+    var listView = el('div', {},
+      el('p', { text: 'Gekoppelte Geräte (z. B. die iPad-App), die TFK Manager über die Remote-API bedienen.' }),
+      el('p', {
+        class: 'hint',
+        text: 'Zum Koppeln öffnet die iPad-App die Kopplungsseite des IServ und bestätigt die Anfrage hier im Browser. Danach erscheint das Gerät in dieser Liste.'
+      })
+    );
+    if (!S.remoteEnabled) {
+      listView.appendChild(banner('Die Remote-API ist derzeit deaktiviert. Aktiviere sie unter Verwaltung > Einstellungen > Modul: TFK Manager (Einstellung TfkmanagerRemoteEnabled = 1) und führe iservchk aus.', 'warning'));
+    }
+    var errSlot = el('div');
+    var listSlot = el('div');
+    listView.append(errSlot, listSlot);
+
+    var confirmText = el('p', { class: 'confirm-question' });
+    var confirmErrSlot = el('div');
+    var confirmView = el('div', {}, confirmText, confirmErrSlot);
+    confirmView.hidden = true;
+    m.body.append(listView, confirmView);
+
+    var refreshBtn = mkButton('Aktualisieren', {
+      cls: 'secondary',
+      onclick: function () { return loadDevices(); }
+    });
+    var footCloseBtn = button('Schließen', 'secondary', function () {
+      if (!st.revoking) closeModal();
+    });
+    var cancelBtn = button('Abbrechen', 'secondary', function () {
+      if (st.revoking) return;
+      st.view = 'list';
+      st.pendingDevice = null;
+      st.revokeError = '';
+      sync();
+    });
+    var confirmBtn = mkButton('Widerrufen', {
+      cls: 'danger',
+      onclick: function () { return confirmRevoke(); }
+    });
+    var footView = null;
+
+    async function loadDevices() {
+      if (st.closed || st.revoking) return;
+      var seq = ++st.seq;
+      st.loading = true;
+      st.error = '';
+      sync();
+      var res = await api('devices/list', {});
+      if (st.closed || seq !== st.seq) return;
+      st.loading = false;
+      if (res && res.ok) {
+        st.devices = Array.isArray(res.devices) ? res.devices.filter(function (d) {
+          return d && typeof d === 'object';
+        }) : [];
+      } else {
+        st.error = res && res.error ? String(res.error) : 'Geräte konnten nicht geladen werden.';
+      }
+      sync();
+    }
+
+    async function confirmRevoke() {
+      if (st.revoking || !st.pendingDevice) return;
+      st.revoking = true;
+      st.revokeError = '';
+      sync();
+      var res = await api('devices/revoke', { id: st.pendingDevice.id });
+      if (st.closed) return;
+      st.revoking = false;
+      if (res && res.ok) {
+        var revokedId = st.pendingDevice.id;
+        st.pendingDevice = null;
+        st.view = 'list';
+        if (Array.isArray(st.devices)) {
+          st.devices = st.devices.filter(function (d) {
+            return !(d && d.id !== null && d.id !== undefined && String(d.id) === revokedId);
+          });
+        }
+        toast('Gerät widerrufen.', 'success');
+        sync();
+        await loadDevices();
+        return;
+      }
+      st.revokeError = res && res.error ? String(res.error) : 'Gerät konnte nicht widerrufen werden.';
+      sync();
+    }
+
+    function kvRow(label, value) {
+      return el('div', { class: 'kv-row' },
+        el('span', { class: 'kv-label', text: label }),
+        el('span', { class: 'kv-value', text: value })
+      );
+    }
+
+    function renderDevice(d) {
+      var name = deviceDisplayName(d);
+      var id = d && d.id !== null && d.id !== undefined ? String(d.id) : '';
+      var lastSeen = d && d.last_seen_at !== null && d.last_seen_at !== undefined && d.last_seen_at !== ''
+        ? formatDeviceTime(d.last_seen_at)
+        : 'noch nie';
+      var revokeBtn = mkButton('Zugang widerrufen', {
+        cls: 'danger small',
+        onclick: function () {
+          if (st.revoking) return;
+          st.view = 'confirm';
+          st.pendingDevice = { id: id, name: name };
+          st.revokeError = '';
+          sync();
+          try { cancelBtn.focus(); } catch (e) { /* ignore */ }
+        }
+      });
+      if (!id) revokeBtn.disabled = true;
+      return el('div', { class: 'device-item' },
+        el('div', { class: 'device-head' },
+          el('div', { class: 'device-name', text: name }),
+          revokeBtn
+        ),
+        kvRow('Erstellt:', formatDeviceTime(d ? d.created_at : null)),
+        kvRow('Zuletzt gesehen:', lastSeen),
+        kvRow('Zugang gültig bis:', formatDeviceTime(d ? d.access_expires_at : null))
+      );
+    }
+
+    function sync() {
+      if (st.closed) return;
+      listView.hidden = st.view !== 'list';
+      confirmView.hidden = st.view !== 'confirm';
+      setBanner(errSlot, st.error, 'danger');
+      setBanner(confirmErrSlot, st.revokeError, 'danger');
+      confirmText.textContent = st.pendingDevice
+        ? 'Gerät „' + st.pendingDevice.name + '“ wirklich widerrufen? Die App muss danach neu gekoppelt werden.'
+        : '';
+      setBtnState(refreshBtn, st.loading, st.loading);
+      footCloseBtn.disabled = st.revoking;
+      cancelBtn.disabled = st.revoking;
+      setBtnState(confirmBtn, st.revoking, st.revoking);
+      m.closeBtn.disabled = st.revoking;
+      if (footView !== st.view) {
+        footView = st.view;
+        clear(m.foot);
+        if (st.view === 'confirm') m.foot.append(cancelBtn, confirmBtn);
+        else m.foot.append(refreshBtn, footCloseBtn);
+      }
+      clear(listSlot);
+      if (st.loading && !st.devices) {
+        listSlot.appendChild(el('div', { class: 'empty-state', text: 'Lade…' }));
+      } else if (Array.isArray(st.devices)) {
+        if (st.devices.length === 0) {
+          listSlot.appendChild(el('div', { class: 'empty-state', text: 'Keine gekoppelten Geräte.' }));
+        } else {
+          var list = el('div', { class: 'device-list' });
+          st.devices.forEach(function (d) { list.appendChild(renderDevice(d)); });
+          listSlot.appendChild(list);
+        }
+      }
+    }
+
+    sync();
+    fire(loadDevices());
   }
 
   function leaveApp(infoMsg) {

@@ -40,6 +40,8 @@ jobs:
           grep -q 'share/iserv-tfk-manager/index.php' /tmp/contents
           grep -q 'share/iserv-tfk-manager/api.php' /tmp/contents
           grep -q 'share/iserv-tfk-manager/lib/leases.php' /tmp/contents
+          grep -q 'share/iserv-tfk-manager/lib/devices.php' /tmp/contents
+          grep -q 'share/iserv-tfk-manager/lib/remote.php' /tmp/contents
           grep -q 'share/iserv-tfk-manager/assets/app.js' /tmp/contents
           grep -q 'share/iserv-tfk-manager/assets/app.css' /tmp/contents
           mkdir out && mv ../iserv-tfk-manager_*_all.deb out/

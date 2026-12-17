@@ -5,29 +5,31 @@ declare(strict_types=1);
 // host/device inventory (table "hosts") for the "Aus IServ importieren" button.
 
 /** PDO connection as the read-only DB role (peer auth over the socket, no password). */
-function tfk_db(array $cfg): PDO
-{
-    static $pdo = null;
-    if ($pdo instanceof PDO) {
-        return $pdo;
+if (!function_exists('tfk_db')) {
+    function tfk_db(array $cfg): PDO
+    {
+        static $pdo = null;
+        if ($pdo instanceof PDO) {
+            return $pdo;
+        }
+        $host = getenv('TFK_DB_HOST');
+        if ($host === false || $host === '') {
+            $host = '/run/postgresql';
+        }
+        $name = getenv('TFK_DB_NAME');
+        if ($name === false || $name === '') {
+            $name = 'iserv';
+        }
+        $user = (string)($cfg['db_user'] ?? (getenv('TFK_DB_USER') ?: 'tfkmanager'));
+        if ($user === '') {
+            $user = 'tfkmanager';
+        }
+        $dsn = "pgsql:host={$host};dbname={$name};options='-c default_transaction_read_only=on -c statement_timeout=5000'";
+        return $pdo = new PDO($dsn, $user, null, [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        ]);
     }
-    $host = getenv('TFK_DB_HOST');
-    if ($host === false || $host === '') {
-        $host = '/run/postgresql';
-    }
-    $name = getenv('TFK_DB_NAME');
-    if ($name === false || $name === '') {
-        $name = 'iserv';
-    }
-    $user = (string)($cfg['db_user'] ?? (getenv('TFK_DB_USER') ?: 'tfkmanager'));
-    if ($user === '') {
-        $user = 'tfkmanager';
-    }
-    $dsn = "pgsql:host={$host};dbname={$name};options='-c default_transaction_read_only=on -c statement_timeout=5000'";
-    return $pdo = new PDO($dsn, $user, null, [
-        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-    ]);
 }
 
 function iserv_lower_list(array $items): array
@@ -45,34 +47,37 @@ function iserv_lower_list(array $items): array
 /**
  * User id when the IServ account is active and belongs to at least one allowed group
  * (account group or group name) or allowed role. Null otherwise; empty config = nobody.
+ * The function_exists guard lets local test rigs provide a read-only access-check stub.
  */
-function iserv_user_allowed(PDO $db, array $cfg, string $username): ?int
-{
-    $groups = iserv_lower_list(is_array($cfg['allowed_groups'] ?? null) ? $cfg['allowed_groups'] : []);
-    $roles = iserv_lower_list(is_array($cfg['allowed_roles'] ?? null) ? $cfg['allowed_roles'] : []);
-    if (!$groups && !$roles) {
-        return null;
+if (!function_exists('iserv_user_allowed')) {
+    function iserv_user_allowed(PDO $db, array $cfg, string $username): ?int
+    {
+        $groups = iserv_lower_list(is_array($cfg['allowed_groups'] ?? null) ? $cfg['allowed_groups'] : []);
+        $roles = iserv_lower_list(is_array($cfg['allowed_roles'] ?? null) ? $cfg['allowed_roles'] : []);
+        if (!$groups && !$roles) {
+            return null;
+        }
+        $conditions = [];
+        $params = [$username];
+        if ($roles) {
+            $ph = implode(',', array_fill(0, count($roles), '?'));
+            $conditions[] = 'exists (select 1 from idm_user_role ur join idm_role r on r.id = ur.role_id'
+                . ' where ur.user_id = u.id and lower(r.name) in (' . $ph . '))';
+            array_push($params, ...$roles);
+        }
+        if ($groups) {
+            $ph = implode(',', array_fill(0, count($groups), '?'));
+            $conditions[] = 'exists (select 1 from idm_user_group ug join idm_group g on g.id = ug.group_id'
+                . ' where ug.user_id = u.id and g.deleted is null'
+                . ' and (lower(g."group") in (' . $ph . ') or lower(g.name) in (' . $ph . ')))';
+            array_push($params, ...$groups, ...$groups);
+        }
+        $sql = 'select u.id from idm_user u where u."user" = ? and u.deleted is null and (' . implode(' or ', $conditions) . ')';
+        $st = $db->prepare($sql);
+        $st->execute($params);
+        $id = $st->fetchColumn();
+        return $id === false ? null : (int)$id;
     }
-    $conditions = [];
-    $params = [$username];
-    if ($roles) {
-        $ph = implode(',', array_fill(0, count($roles), '?'));
-        $conditions[] = 'exists (select 1 from idm_user_role ur join idm_role r on r.id = ur.role_id'
-            . ' where ur.user_id = u.id and lower(r.name) in (' . $ph . '))';
-        array_push($params, ...$roles);
-    }
-    if ($groups) {
-        $ph = implode(',', array_fill(0, count($groups), '?'));
-        $conditions[] = 'exists (select 1 from idm_user_group ug join idm_group g on g.id = ug.group_id'
-            . ' where ug.user_id = u.id and g.deleted is null'
-            . ' and (lower(g."group") in (' . $ph . ') or lower(g.name) in (' . $ph . ')))';
-        array_push($params, ...$groups, ...$groups);
-    }
-    $sql = 'select u.id from idm_user u where u."user" = ? and u.deleted is null and (' . implode(' or ', $conditions) . ')';
-    $st = $db->prepare($sql);
-    $st->execute($params);
-    $id = $st->fetchColumn();
-    return $id === false ? null : (int)$id;
 }
 
 /** Host/device rows from the built-in IServ inventory for the import button. */

@@ -27,5 +27,8 @@ print "    'opnsense_url' => ", php_str($conf->{TfkmanagerOpnsenseUrl}), ",\n";
 print "    'vlans' => [", join(', ', @vlans), "],\n";
 print "    'allowed_groups' => ", php_list($conf->{TfkmanagerAllowedGroups}), ",\n";
 print "    'allowed_roles' => ", php_list($conf->{TfkmanagerAllowedRoles}), ",\n";
+my $remote = $conf->{TfkmanagerRemoteEnabled} // '0';
+my $remote_on = ($remote && lc("$remote") ne 'false' && "$remote" ne '0' && lc("$remote") ne 'no' && lc("$remote") ne 'off') ? 'true' : 'false';
+print "    'remote_enabled' => $remote_on,\n";
 print "    'db_user' => 'tfkmanager',\n";
 print "];\n";

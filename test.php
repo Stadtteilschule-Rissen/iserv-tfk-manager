@@ -5,6 +5,17 @@ declare(strict_types=1);
 ini_set('assert.exception', '1');
 ini_set('assert.active', '1');
 
+// Local test seam for the database-backed IServ access check (never shipped in the package).
+// Tests set $GLOBALS['tfk_test_iserv_users'] = ['username' => uid, ...].
+$GLOBALS['tfk_test_iserv_users'] = [];
+if (!function_exists('iserv_user_allowed')) {
+    function iserv_user_allowed(PDO $db, array $cfg, string $username): ?int
+    {
+        $users = $GLOBALS['tfk_test_iserv_users'] ?? [];
+        return isset($users[$username]) ? (int)$users[$username] : null;
+    }
+}
+
 $files = glob(__DIR__ . '/lib/*.php');
 if ($files === false) {
     fwrite(STDERR, "cannot list lib/\n");
