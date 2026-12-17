@@ -12,7 +12,7 @@ function creds_dir(): string
 
 function creds_path(int $uid): string
 {
-    if ($uid <= 0) {
+    if ($uid === 0) {
         throw new InvalidArgumentException('Ungültige Benutzer-ID.');
     }
     return creds_dir() . '/' . $uid . '.json';
@@ -25,7 +25,7 @@ function creds_aad(int $uid): string
 
 function creds_exists(int $uid): bool
 {
-    if ($uid <= 0) {
+    if ($uid === 0) {
         return false;
     }
     return is_file(creds_path($uid));
@@ -124,7 +124,7 @@ function creds_load(int $uid): ?array
 
 function creds_delete(int $uid): void
 {
-    if ($uid <= 0) {
+    if ($uid === 0) {
         return;
     }
     $file = creds_path($uid);

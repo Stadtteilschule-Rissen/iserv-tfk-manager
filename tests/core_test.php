@@ -146,6 +146,14 @@ creds_delete(7);
 assert(creds_exists(7) === false && creds_load(7) === null);
 creds_delete(7); // idempotent
 
+// IServ account ids can be negative; only 0 is invalid.
+creds_save(-10085, 'neg', 'pw-neg');
+assert(creds_exists(-10085) === true && creds_path(-10085) === creds_dir() . '/-10085.json');
+assert(creds_load(-10085) === ['username' => 'neg', 'password' => 'pw-neg']);
+creds_delete(-10085);
+assert(creds_exists(-10085) === false);
+assert(creds_exists(0) === false);
+
 // Tampered ciphertext fails.
 creds_save(9, 'u', 'pw');
 $data = json_decode((string)file_get_contents(creds_path(9)), true);

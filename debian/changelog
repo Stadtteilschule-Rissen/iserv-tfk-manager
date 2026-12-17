@@ -1,3 +1,13 @@
+iserv-tfk-manager (1.1.1) stable; urgency=medium
+
+  * Dienst und nginx nutzen 127.0.0.1:8713 statt 8712, um die Portkollision mit
+    iserv-schuldock-weiterleitung zu vermeiden.
+  * Negative IServ-Benutzer-IDs werden akzeptiert (behebt die Login-/Ladeschleife
+    und erlaubt Remote-Kopplung und Zugangsdaten für solche Konten).
+  * OPNsense-Verbindungen akzeptieren selbstsignierte und abgelaufene Zertifikate.
+
+ -- Stadtteilschule Rissen <noreply@campus-rissen.de>  Thu, 17 Dec 2026 21:45:00 +0100
+
 iserv-tfk-manager (1.1.0) stable; urgency=medium
 
   * Remote-API für die iPad-App: Gerätekopplung über die IServ-Anmeldung,

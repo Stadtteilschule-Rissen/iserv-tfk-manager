@@ -434,8 +434,8 @@ Nutzlasten und Antworten wie in [`docs/API.md`](API.md):
 - `opnsense/forget`: löscht die gespeicherten Zugangsdaten des IServ-Benutzers (damit auch für
   die Web-Oberfläche) und beendet die OPNsense-Sitzung des aktuellen Geräts.
 - Die OPNsense-Benutzerrechte des angemeldeten OPNsense-Kontos gelten weiterhin. Die
-  TLS-Zertifikatsprüfung zur OPNsense nutzt das Systemvertrauen; eine eigene CA kann in
-  `/etc/tfkmanager/trust.php` hinterlegt werden.
+  TLS-Zertifikatsprüfung zur OPNsense ist deaktiviert; selbstsignierte und abgelaufene
+  Zertifikate werden akzeptiert.
 
 ### Gerätegebundener Serverzustand
 
@@ -709,8 +709,8 @@ Empfohlenes Verhalten:
   (nur OPNsense-Cookies) liegt im Session-Verzeichnis des Dienstes. OPNsense-Zugangsdaten liegen
   verschlüsselt (AES-256-GCM) pro IServ-Benutzer unter
   `/var/lib/iserv-tfk-manager/credentials/<uid>.json`; der Schlüssel liegt in
-  `/etc/tfkmanager/secret.key` (Modus 0600). TLS-Vertrauen zur OPNsense: Systemvertrauen oder CA
-  in `/etc/tfkmanager/trust.php`.
+  `/etc/tfkmanager/secret.key` (Modus 0600). TLS-Zertifikate der OPNsense werden ungeprüft
+  akzeptiert (selbstsigniert/abgelaufen).
 - **Berechtigung und Widerruf:** Jede authentifizierte Anfrage prüft die IServ-Gruppen/-Rollen
   (`TfkmanagerAllowedGroups`, `TfkmanagerAllowedRoles`) und das aktive Konto erneut. Ein
   Widerruf löscht Geräteeintrag und gerätegebundenen Sessionzustand sofort; beide Tokens werden

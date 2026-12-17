@@ -202,3 +202,18 @@ assert(!is_file($recPath));
 assert(count(devices_list_for_user(7, $t0 + 520)) === 1);
 assert(devices_list_for_user(7, $t0 + 500 + DEVICES_REFRESH_TTL + 1) === []);
 assert(!is_file(devices_base_dir() . '/' . $tok2['device']['id'] . '.json'), 'expired device record cleaned up');
+
+// Negative IServ account ids are valid for pairing, token refresh and listing.
+$negCode = devices_create_pairing_code($v['request'], -10085, 'soeren.schroeder', 500_000);
+assert($negCode['ok'] === true);
+$negTok = devices_exchange_code($negCode['code'], $verifier, 500_005);
+assert($negTok['ok'] === true);
+$negRec = devices_find_by_token($negTok['access_token'], 'access', 500_010);
+assert($negRec['ok'] === true && $negRec['record']['iserv_uid'] === -10085);
+$negRefresh = devices_refresh($negTok['refresh_token'], 500_020);
+assert($negRefresh['ok'] === true);
+$negAfter = devices_find_by_token($negRefresh['access_token'], 'access', 500_025);
+assert($negAfter['ok'] === true && $negAfter['record']['iserv_uid'] === -10085);
+assert(count(devices_list_for_user(-10085, 500_030)) === 1);
+assert(devices_revoke($negTok['device']['id'], -10085) === true);
+assert(devices_create_pairing_code($v['request'], 0, 'nobody', 500_000)['ok'] === false);

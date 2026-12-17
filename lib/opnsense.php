@@ -454,8 +454,9 @@ final class OpnClient
             CURLOPT_CONNECTTIMEOUT => 10,
             CURLOPT_TIMEOUT => 60,
             CURLOPT_USERAGENT => self::UA,
-            CURLOPT_SSL_VERIFYPEER => true,
-            CURLOPT_SSL_VERIFYHOST => 2,
+            // OPNsense appliances commonly use self-signed/expired certs; accept them.
+            CURLOPT_SSL_VERIFYPEER => false,
+            CURLOPT_SSL_VERIFYHOST => 0,
             CURLOPT_HTTPHEADER => $sendHeaders,
             CURLOPT_HEADERFUNCTION => static function ($ch, string $line) use (&$headerLines, &$status): int {
                 $trim = rtrim($line, "\r\n");
@@ -921,8 +922,8 @@ final class OpnClient
                 CURLOPT_CONNECTTIMEOUT => 10,
                 CURLOPT_TIMEOUT_MS => max(500, (int)round($seconds * 1000)),
                 CURLOPT_USERAGENT => self::UA,
-                CURLOPT_SSL_VERIFYPEER => true,
-                CURLOPT_SSL_VERIFYHOST => 2,
+                CURLOPT_SSL_VERIFYPEER => false,
+                CURLOPT_SSL_VERIFYHOST => 0,
                 CURLOPT_HTTPHEADER => $headers,
                 CURLOPT_WRITEFUNCTION => static function ($ch, string $chunk) use (&$body): int {
                     $body .= $chunk;

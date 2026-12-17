@@ -225,7 +225,7 @@ function devices_create_pairing_code(array $request, int $uid, string $iservUser
     if ($valid === null) {
         return ['ok' => false, 'error' => 'Ungültige Kopplungsanfrage.'];
     }
-    if ($uid <= 0 || trim($iservUser) === '') {
+    if ($uid === 0 || trim($iservUser) === '') {
         return ['ok' => false, 'error' => 'Keine gültige IServ-Anmeldung.'];
     }
     devices_cleanup_pairing($now);
@@ -342,7 +342,7 @@ function devices_exchange_code(string $code, string $verifier, ?int $now = null)
     }
     $uid = (int)($rec['iserv_uid'] ?? 0);
     $user = (string)($rec['iserv_user'] ?? '');
-    if ($uid <= 0 || $user === '') {
+    if ($uid === 0 || $user === '') {
         return ['ok' => false, 'code' => 'pairing_invalid', 'error' => 'Kopplungscode ist ungültig oder abgelaufen.'];
     }
     return devices_issue_tokens($uid, $user, (string)($rec['device_name'] ?? 'Gerät'), $now);

@@ -1153,7 +1153,7 @@ function api_handle(string $method, string $path, array $cfg): never
 {
     header('Content-Type: application/json; charset=utf-8');
     $uid = isset($_SESSION['uid']) ? (int)$_SESSION['uid'] : 0;
-    if ($uid <= 0) {
+    if ($uid === 0) {
         api_respond(['ok' => false, 'error' => 'Nicht angemeldet.'], 401);
     }
     if (!isset($_SESSION['opn']) || !is_array($_SESSION['opn'])) {

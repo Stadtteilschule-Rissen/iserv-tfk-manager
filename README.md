@@ -204,8 +204,8 @@ OPNsense an und speichert die Zugangsdaten verschlüsselt für den IServ-Benutze
 `/var/lib/iserv-tfk-manager/credentials/<uid>.json` (gemeinsam mit der Web-Oberfläche).
 `opnsense/disconnect` beendet nur die OPNsense-Sitzung des aktuellen Geräts und behält die
 gespeicherten Zugangsdaten; `opnsense/forget` löscht die gespeicherten Zugangsdaten des
-IServ-Benutzers (auch für die Web-Oberfläche). Die TLS-Prüfung zur OPNsense nutzt das
-Systemvertrauen bzw. die CA aus `/etc/tfkmanager/trust.php`.
+IServ-Benutzers (auch für die Web-Oberfläche). Die TLS-Prüfung zur OPNsense ist deaktiviert,
+damit selbstsignierte oder abgelaufene Firewall-Zertifikate akzeptiert werden.
 
 Jedes Gerät hat einen eigenen serverseitigen Zustand, getrennt von der Browser-Sitzung: Die
 OPNsense-Sitzungscookies liegen in einer gerätegebundenen PHP-Session (`TFKREMOTE`, ohne Cookies
@@ -261,8 +261,8 @@ der Systembenutzer.
 - Die IServ-Datenbank wird ausschließlich lesend und nur über die genannten Spalten gelesen.
 - OPNsense-Zugangsdaten werden pro IServ-Benutzer verschlüsselt lokal gespeichert; „Trennen“
   beendet nur die Sitzung, „Zugangsdaten löschen“ entfernt die gespeicherten Daten.
-- TLS nutzt das Systemvertrauen; für selbstsignierte Firewall-Zertifikate kann in
-  `/etc/tfkmanager/trust.php` eine eigene CA hinterlegt werden.
+- OPNsense-Verbindungen akzeptieren selbstsignierte und abgelaufene TLS-Zertifikate
+  (die Prüfung ist für die Firewall-Verbindung deaktiviert).
 - Schreibvorgänge werden vorher geprüft und nie automatisch wiederholt; Änderungen erscheinen
   im Verlauf.
 - Der Dienst läuft mit `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`
