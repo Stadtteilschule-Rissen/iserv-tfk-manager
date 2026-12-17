@@ -346,9 +346,13 @@ lines:["Abgebrochen vor Vorgang X von Y."]}`; no queue → `{ok:false, error:"Ke
   `target_on_network` (uses `update_ip` / `update_mac`); otherwise `ok:false` with an error text.
 
 `POST api/leases/move/apply` body
-`{"network": 0, "name": "...", "ip": "...", "mac": "...", "update_ip": true, "update_mac": true, "action": "add"|"update"}`
+`{"network": 0, "name": "...", "ip": "...", "mac": "...", "update_ip": true, "update_mac": true, "action": "add"|"update"|"delete", "original"?: {"name":"...","ip":"...","mac":"..."}}`
 → fetches a fresh snapshot, prepares the change (add, or update of the freshly determined target
 on this VLAN), sends the write at most once, records history → `{ok:true, description:"..."}`.
+With `original` the update edits that exact existing static lease (including its hostname);
+`action:"delete"` deletes the matching `original` lease on the selected VLAN. In the Leases view
+the same review endpoint supports creating, editing and conflict checking; it returns `free_ip`
+/ `free_name` suggestions and the `update` plan for the selected `original`.
 Errors: `{ok:false, error:"...", stale?:true, uncertain?:true}`. The frontend refreshes leases
 after both success and failure.
 
