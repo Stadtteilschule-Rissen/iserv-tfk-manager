@@ -1,3 +1,14 @@
+iserv-tfk-manager (1.1.9) stable; urgency=medium
+
+  * Gerätekopplung unterstützt zusätzlich zur iPad-Weiterleitung
+    tfkmanager://pair die Loopback-Adresse http://127.0.0.1:<port>/pair der
+    Desktop-App (Port 1024–65535, exakte Validierung, Tests).
+  * Kopplungsseite und weitere UI-Texte app-neutral bzw. auf die
+    einheitliche Bezeichnung „TFK Router“ umgestellt.
+  * Tests um Loopback-Fälle erweitert; Dokumentation aktualisiert.
+
+ -- Stadtteilschule Rissen <noreply@campus-rissen.de>  Fri, 18 Dec 2026 10:45:00 +0100
+
 iserv-tfk-manager (1.1.8) stable; urgency=medium
 
   * Inventarabgleich filtert eingehende IServ-/CSV-Zeilen auf die IPv4-Netze
