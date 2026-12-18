@@ -216,7 +216,7 @@ function api_status_labels(): array
         'added' => 'Neu',
         'conflict' => 'Konflikt',
         'duplicate' => 'Doppelt',
-        'missing' => 'Nur auf OPNsense-Router',
+        'missing' => 'Nur vorhanden',
         'same' => 'Unverändert',
         'incoming' => 'Eingehend',
         'existing' => 'Vorhanden',
@@ -1055,10 +1055,10 @@ function api_dispatch(string $path, array $body, array $cfg, int $uid): array
                 }
             }
             if ($row === null) {
-                throw new ApiError('Dienst ' . $id . ' existiert nicht mehr; nichts gesendet.', ['services' => $before]);
+                throw new ApiError('Dienst ' . $id . ' existiert nicht mehr; nichts wurde gesendet.', ['services' => $before]);
             }
             if ($action === 'stop' && !mon_service_can_stop($row)) {
-                throw new ApiError('Stoppen von ' . $id . ' ist blockiert; bitte Neustart verwenden.', ['services' => $before]);
+                throw new ApiError('Stoppen von ' . $id . ' ist gesperrt; stattdessen neu starten.', ['services' => $before]);
             }
             $stateLabel = static fn(?bool $running): string => $running === null ? 'unbekannt' : ($running ? 'läuft' : 'gestoppt');
             $beforeState = $stateLabel((bool)$row['running']);
@@ -1194,9 +1194,9 @@ function api_dispatch(string $path, array $body, array $cfg, int $uid): array
                 if ($e->needsLogin) {
                     throw $e;
                 }
-                $errors[] = 'Paket-Log nicht lesbar: ' . $e->getMessage();
+                $errors[] = 'Paketprotokoll nicht lesbar: ' . $e->getMessage();
             } catch (RuntimeException $e) {
-                $errors[] = 'Paket-Log nicht lesbar: ' . $e->getMessage();
+                $errors[] = 'Paketprotokoll nicht lesbar: ' . $e->getMessage();
             }
             $config = [];
             try {

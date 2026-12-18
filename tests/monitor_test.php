@@ -246,7 +246,7 @@ $product = mon_updates_product(
 assert($product === [
     ['label' => 'Version', 'value' => 'Schulrouter Plus 4 based on OPNsense 24.7.12_4-amd64'],
     ['label' => 'Version', 'value' => 'FreeBSD 14.1-RELEASE-p6'],
-    ['label' => 'Betriebszeit', 'value' => '29 Tage'],
+    ['label' => 'Laufzeit', 'value' => '29 Tage'],
     ['label' => 'Letzte Konfigurationsänderung', 'value' => 'Sat Dec 5 23:03:26 CET 2026'],
 ], 'product fields');
 assert(mon_updates_product([], []) === [], 'product tolerates missing keys');
@@ -404,7 +404,7 @@ $events[] = ['action' => 'block', 'endpoints' => ['172.32.0.5', '8.8.8.8'], 'tim
 
 $analysis = mon_analysis($snapshot, $dynamic, $events, $vlans);
 assert($analysis['inactive_static'] === 2, 'inactive static count');
-assert($analysis['unknown_warning'] === 'Unbekannte private Adresse 10.99.0.7 erschien in 5 blockierten Ereignissen.', 'unknown warning');
+assert($analysis['unknown_warning'] === 'Unbekannte private Adresse 10.99.0.7 tauchte in 5 blockierten Ereignissen auf.', 'unknown warning');
 assert($analysis['segments'] === [
     ['label' => 'Statisch Grünes Netz', 'active' => 2, 'known' => 3, 'blocks' => 3, 'avg_risk' => 9],
     ['label' => 'Statisch BYOD', 'active' => 1, 'known' => 2, 'blocks' => 0, 'avg_risk' => 0],

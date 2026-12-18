@@ -246,7 +246,7 @@ function mon_updates_product(array $info, array $time): array
         }
     }
     if (is_string($time['uptime'] ?? null)) {
-        $out[] = ['label' => 'Betriebszeit', 'value' => $time['uptime']];
+        $out[] = ['label' => 'Laufzeit', 'value' => $time['uptime']];
     }
     if (is_string($time['config'] ?? null)) {
         $out[] = ['label' => 'Letzte Konfigurationsänderung', 'value' => $time['config']];
@@ -686,7 +686,7 @@ function mon_analysis(array $snapshot, array $dynamic, array $events, array $vla
     $warning = null;
     if (count($unknownOut) > 0 && $unknownOut[0]['block'] >= 5) {
         $warning = 'Unbekannte private Adresse ' . $unknownOut[0]['ip']
-            . ' erschien in ' . $unknownOut[0]['block'] . ' blockierten Ereignissen.';
+            . ' tauchte in ' . $unknownOut[0]['block'] . ' blockierten Ereignissen auf.';
     }
 
     return [

@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-// Device pairing + bearer tokens for the remote executor used by the iPad app.
+// Device pairing + bearer tokens for the remote executor used by paired apps (iOS/desktop).
 // Pairing codes and device tokens are stored only as SHA-256 hashes under the state directory;
 // the plaintext values are returned once to the client. No browser session or CSRF is involved.
 
@@ -122,11 +122,24 @@ function devices_sanitize_name(string $name): string
     return substr($clean, 0, DEVICES_MAX_NAME_LEN);
 }
 
+/** True for the custom app scheme or an exact loopback HTTP callback on 127.0.0.1. */
+function devices_pair_redirect_valid(string $uri): bool
+{
+    if ($uri === TFK_PAIR_REDIRECT_URI) {
+        return true;
+    }
+    if (preg_match('#^http://127\.0\.0\.1:([1-9][0-9]{3,4})/pair\z#', $uri, $m) !== 1) {
+        return false;
+    }
+    $port = (int)$m[1];
+    return $port >= 1024 && $port <= 65535;
+}
+
 /** Validate the query parameters of the pairing entry URL. */
 function devices_validate_pair_request(array $params): array
 {
-    $redirect = is_string($params['redirect_uri'] ?? null) ? trim((string)$params['redirect_uri']) : '';
-    if ($redirect !== TFK_PAIR_REDIRECT_URI) {
+    $redirect = is_string($params['redirect_uri'] ?? null) ? (string)$params['redirect_uri'] : '';
+    if (!devices_pair_redirect_valid($redirect)) {
         return ['ok' => false, 'error' => 'Ungültige Weiterleitungsadresse.'];
     }
     $state = is_string($params['state'] ?? null) ? (string)$params['state'] : '';
@@ -247,9 +260,12 @@ function devices_create_pairing_code(array $request, int $uid, string $iservUser
     return ['ok' => true, 'error' => '', 'code' => $code, 'state' => $rec['state'], 'redirect_uri' => $valid['redirect_uri']];
 }
 
-function devices_pair_redirect_url(array $query): string
+function devices_pair_redirect_url(array $query, string $redirectUri = TFK_PAIR_REDIRECT_URI): string
 {
-    return TFK_PAIR_REDIRECT_URI . '?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986);
+    if (!devices_pair_redirect_valid($redirectUri)) {
+        $redirectUri = TFK_PAIR_REDIRECT_URI;
+    }
+    return $redirectUri . '?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986);
 }
 
 function devices_public_info(array $rec): array

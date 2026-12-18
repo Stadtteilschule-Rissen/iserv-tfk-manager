@@ -62,6 +62,55 @@ assert($invalidUtf8Name === 'BadiPad' && preg_match('//u', $invalidUtf8Name) ===
 assert(devices_request_valid($v['request']) !== null);
 assert(devices_request_valid(['redirect_uri' => 'https://evil.example']) === null);
 
+// Loopback redirect for the desktop app: only http://127.0.0.1:<1024..65535>/pair, exact.
+foreach ([
+    'http://127.0.0.1:1024/pair',
+    'http://127.0.0.1:8765/pair',
+    'http://127.0.0.1:65535/pair',
+] as $loopbackUri) {
+    $lv = devices_validate_pair_request(array_merge($pairParams, ['redirect_uri' => $loopbackUri]));
+    assert($lv['ok'] === true && $lv['request']['redirect_uri'] === $loopbackUri, 'accepted loopback redirect: ' . $loopbackUri);
+}
+foreach ([
+    'http://localhost:8765/pair',
+    'http://127.0.0.2:8765/pair',
+    'http://192.168.0.1:8765/pair',
+    'https://127.0.0.1:8765/pair',
+    'http://127.0.0.1:1023/pair',
+    'http://127.0.0.1:01024/pair',
+    'http://127.0.0.1:08765/pair',
+    'http://127.0.0.1:65536/pair',
+    'http://127.0.0.1:0/pair',
+    'http://127.0.0.1:/pair',
+    'http://127.0.0.1/pair',
+    'http://127.0.0.1:8765/pair/',
+    'http://127.0.0.1:8765/other',
+    'http://127.0.0.1:8765/pair?x=1',
+    'http://127.0.0.1:8765/pair?',
+    'http://127.0.0.1:8765/pair#frag',
+    'http://user@127.0.0.1:8765/pair',
+    'http://127.0.0.1@evil.example:8765/pair',
+    'http://127.0.0.1:8765@evil.example/pair',
+    ' http://127.0.0.1:8765/pair',
+    'http://127.0.0.1:8765/pair ',
+    "http://127.0.0.1:8765/pair\n",
+    "tfkmanager://pair\n",
+    'https://evil.example/cb',
+    'tfkmanager://pair2',
+] as $badRedirect) {
+    $bad = devices_validate_pair_request(array_merge($pairParams, ['redirect_uri' => $badRedirect]));
+    assert(
+        $bad['ok'] === false && $bad['error'] === 'Ungültige Weiterleitungsadresse.',
+        'invalid redirect rejected: ' . $badRedirect
+    );
+}
+$loopRequest = devices_validate_pair_request(array_merge($pairParams, ['redirect_uri' => 'http://127.0.0.1:8765/pair']));
+assert(devices_request_valid($loopRequest['request']) !== null, 'stored loopback request stays valid');
+$loopCreated = devices_create_pairing_code($loopRequest['request'], 7, 'alice', 1_000_000);
+assert($loopCreated['ok'] === true && $loopCreated['redirect_uri'] === 'http://127.0.0.1:8765/pair');
+$loopStored = json_decode((string)file_get_contents(devices_pairing_dir() . '/' . hash('sha256', $loopCreated['code']) . '.json'), true);
+assert(is_array($loopStored) && $loopStored['redirect_uri'] === 'http://127.0.0.1:8765/pair', 'loopback redirect stored with pairing code');
+
 // --- Pairing code creation, hashing, one-time consumption --------------------
 $created = devices_create_pairing_code($v['request'], 7, 'alice', 1_000_000);
 assert($created['ok'] === true && $created['state'] === 'appstate-123');
@@ -70,6 +119,11 @@ $codeFile = devices_pairing_dir() . '/' . hash('sha256', $code) . '.json';
 assert(is_file($codeFile));
 assert(!str_contains((string)file_get_contents($codeFile), $code), 'pairing code stored only as hash');
 assert(devices_pair_redirect_url(['code' => $code, 'state' => 'appstate-123']) === TFK_PAIR_REDIRECT_URI . '?code=' . $code . '&state=appstate-123');
+$loopRedirect = 'http://127.0.0.1:8765/pair';
+assert(devices_pair_redirect_url(['code' => $code, 'state' => 'appstate-123'], $loopRedirect) === $loopRedirect . '?code=' . $code . '&state=appstate-123');
+assert(devices_pair_redirect_url(['error' => 'access_denied', 'state' => 'appstate-123'], $loopRedirect) === $loopRedirect . '?error=access_denied&state=appstate-123');
+assert(devices_pair_redirect_url(['error' => 'access_denied', 'state' => 'appstate-123'], TFK_PAIR_REDIRECT_URI) === TFK_PAIR_REDIRECT_URI . '?error=access_denied&state=appstate-123');
+assert(devices_pair_redirect_url(['code' => $code], 'https://evil.example/cb') === TFK_PAIR_REDIRECT_URI . '?code=' . $code, 'invalid redirect URL falls back to custom scheme');
 
 // Wrong PKCE verifier consumes the code (single use).
 $wrong = devices_exchange_code($code, tfk_b64url(random_bytes(48)), 1_000_001);

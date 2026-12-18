@@ -30,7 +30,7 @@ Rules:
 
 ## Remote API
 
-The package also exposes a remote executor API for the iPad app under
+The package also exposes a remote executor API for paired apps (iPad and desktop) under
 `https://<iserv>/tfk-manager/remote-api/v1/` (device pairing and Bearer tokens instead of the
 browser session/CSRF header); see [`docs/REMOTE_API.md`](REMOTE_API.md). It shares the operation
 payloads and response shapes documented here and additionally offers `batch/run` for chunked
@@ -64,7 +64,7 @@ batch execution. Browser-only endpoints that are not remote routes are `devices/
 `username` is the remembered OPNsense username (or `null`); `saved` says whether encrypted
 credentials exist for this IServ user; `disconnected` is `true` after *Trennen* in this browser
 session. `remote_enabled` mirrors the IServ setting `TfkmanagerRemoteEnabled` (whether the
-remote executor API for the iPad app is enabled); it does not restrict the browser API.
+remote executor API for paired apps is enabled); it does not restrict the browser API.
 
 On app start:
 
@@ -191,7 +191,7 @@ UTF-8 or Windows-1252 like the native app. →
 ```
 
 - `status` is one of `added` (Neu), `conflict` (Konflikt), `duplicate` (Doppelt),
-  `missing` (Nur auf OPNsense-Router), `same` (Unverändert). `matches` lists the conflicting existing
+  `missing` (Nur vorhanden), `same` (Unverändert). `matches` lists the conflicting existing
   reservations for `conflict`, otherwise `[]`.
 - `entries` includes the incoming rows plus `missing` existing rows. The frontend sorts by IP
   (`ip` as IPv4), filters by status/search, and lets the user export the visible rows as
@@ -238,7 +238,7 @@ and stores them in the session. Response:
   `old` and `blockers` are Lease objects, `blockers` may be empty. For a `conflict` with several
   existing matches the update is `blocked: true` (not selected) and selecting it would delete the
   blocker rows; show them in red:
-  „Auswählen dieser Aktualisierung löscht auch <name> · <ip> · <mac>“.
+  „Diese Aktualisierung löscht außerdem <name> · <ip> · <mac>“.
 - `selected` defaults: adds true, updates true when `blockers` is empty, deletes false, blocked
   updates false. For rows with status `missing` (only on the OPNsense router), the browser
   response additionally offers `verb:"iserv_add"` / `In IServ anlegen` (selected false) to create
@@ -403,15 +403,16 @@ malformed or other user's id → HTTP 200 `{ok:false, error:"Gerät nicht gefund
 
 UI: the status bar button „Geräte“ opens a modal listing paired devices with name, created
 („Erstellt:“), last seen („Zuletzt gesehen:“, „noch nie“ when `null`) and access valid until
-(„Zugang gültig bis:“), plus a „Zugang widerrufen“ button with a confirmation view („Gerät
+(„Zugang gültig bis:“), plus a „Gerät widerrufen“ button with a confirmation view („Gerät
 „<name>“ wirklich widerrufen? Die App muss danach neu gekoppelt werden.“). When the remote API is
-disabled, a warning banner explains how to enable `TfkmanagerRemoteEnabled` and run `iservchk`.
+disabled, a warning banner explains that devices can only be paired again once
+`TfkmanagerRemoteEnabled = 1` is set and `iservchk` has been run.
 
 ## Monitoring
 
-### Firewall log (polling)
+### TFK Router log (polling)
 
-`POST api/firewall/poll` body `{}` → opens the OPNsense firewall stream for a short window
+`POST api/firewall/poll` body `{}` → opens the TFK Router stream for a short window
 (~3 s) and returns `{ok:true, events:[...]}` where each event is
 `{"cells": ["<time>","<action>","<dir>","<interface>","<protoname>","<src[:port]>","<dst[:port]>","<label>","<counter>"], "action":"pass", "endpoints":["<src>","<dst>"]}`
 (`cells` length 9, `__timestamp__` first; `src`/`dst` include `:port` only when present).
@@ -420,7 +421,7 @@ On failure `{ok:false, error, needs_login?}`.
 Frontend: start/stop button; while running, poll sequentially (`await` then schedule next ~0.5 s
 after response); keep the latest 500 events (newest first) and a running total counter; stop on
 leaving the page. Filter by action (`Alle`, `pass`, `block`, `drop`, `reject`, `…` from data) and
-search over all cells (lowercase). Display status chip: „Firewall-Stream · <visible count>“ or
+search over all cells (lowercase). Display status chip: „TFK-Router-Stream · <visible count>“ or
 error text. Events are also used for Network activity (server-side analysis, see below).
 
 ### Services
@@ -432,9 +433,10 @@ loads the current list, rejects unknown ids and blocks stopping locked/`NO_STOP`
 sending; otherwise sends the action once, waits ~2 s, reloads:
 `{ok:true, message:"restart dhcpd: läuft → läuft", services:[...]}` or
 `{ok:false, error:"...", services:[...]?}`. Frontend lists services (search, state chip,
-Start/Neustart/Stopp buttons disabled when not allowed; Stop hidden/disabled if `!can_stop` or
-`locked`), asks for confirmation („Dienst <id> wirklich <Aktion>?“; stop is destructive style),
-then calls the endpoint and shows `message`/`error`, updating the list if returned.
+Starten/Neu starten/Stoppen buttons disabled when not allowed; Stop hidden/disabled if `!can_stop`
+or `locked`), asks for confirmation („Dienst <id> (<name>) auf dem TFK Router starten?“ /
+„… neu starten?“ / „… stoppen?“; stop is destructive style), then calls the endpoint and shows
+`message`/`error`, updating the list if returned.
 
 ### System log
 
@@ -443,7 +445,7 @@ then calls the endpoint and shows `message`/`error`, updating the list if return
 request fails, `ok:true` with `access:"unreadable"` and `reason`). The frontend probes all known
 logs sequentially (or small concurrency), marks unreadable ones disabled in the log picker,
 sorts readable first, and shows empty ones as „<log> (leer)“. Known logs in order:
-`system, audit, configd, gateways, resolver, dhcpd, dnsmasq, openvpn, pkg, filter, firewall,
+`system, audit, configd, gateways, resolver, dhcpd, dnsmasq, openvpn, pkg, filter, TFK Router,
 lighttpd, portalauth, ntpd, routing, ipsec, wireguard, suricata, haproxy, unbound, kea, dhcpd6,
 radvd, ppps, wireless, monit, squid, nginx`.
 
@@ -459,24 +461,25 @@ search is sent to OPNsense when loading (hint „Suchbegriff“). Page size sele
 ### Updates
 
 `POST api/updates/load` body `{}` →
-`{ok:true, product:[{"label":"Version","value":"..."},{"label":"Betriebszeit","value":"..."},{"label":"Letzte Konfigurationsänderung","value":"..."}], changes:[{"cells":["<time>","<package>","<kind>","<from>","<to>"]}], config:[{"cells":["<time>","<user>","<what>"]}], errors:["Version nicht lesbar: ..."]}`.
+`{ok:true, product:[{"label":"Version","value":"..."},{"label":"Laufzeit","value":"..."},{"label":"Letzte Konfigurationsänderung","value":"..."}], changes:[{"cells":["<time>","<package>","<kind>","<from>","<to>"]}], config:[{"cells":["<time>","<user>","<what>"]}], errors:["Version nicht lesbar: ..."]}`.
 `changes` kinds are German: `Aktualisiert`, `Herabgestuft`, `Installiert`, `Entfernt`, sorted newest
-first, deduplicated. `errors` lists partial failures (`Version nicht lesbar: …`, `Paket-Log nicht
-lesbar: …`, `Konfigurationsverlauf nicht lesbar: …`); the page still shows what loaded and a
+first, deduplicated. `errors` lists partial failures (`Version nicht lesbar: …`, `Paketprotokoll
+nicht lesbar: …`, `Konfigurationsverlauf nicht lesbar: …`); the page still shows what loaded and a
 status line (`N Paketänderungen · M Konfigurationsänderungen.`). Two views/tabs: „Pakete“ table
-(Zeit, Paket, Änderung, Von, Nach) and „Konfiguration“ table (Zeit, Benutzer, Änderung).
+(Zeit, Paket, Änderung, Von, Auf) and „Konfigurationsänderungen“ table (Zeit, Benutzer,
+Beschreibung). Empty states show „Nichts aufgezeichnet.“.
 
 ### Network activity
 
 `POST api/activity/analyze` body
 `{"snapshot": {...}, "dynamic": [...], "events": [{"action":"pass","endpoints":["10.6.1.5","8.8.8.8"],"time":"..."}]}`
-(the frontend passes the latest loaded snapshot/dynamic leases and the loaded firewall events) →
+(the frontend passes the latest loaded snapshot/dynamic leases and the loaded TFK Router events) →
 
 ```json
 {
   "ok": true,
   "inactive_static": 12,
-  "unknown_warning": "Unbekannte private Adresse 10.6.1.99 erschien in 7 blockierten Ereignissen.",
+  "unknown_warning": "Unbekannte private Adresse 10.6.1.99 tauchte in 7 blockierten Ereignissen auf.",
   "segments": [{"label": "Statisch Grünes Netz", "active": 3, "known": 10, "blocks": 2, "avg_risk": 12}],
   "devices": [
     {
@@ -503,10 +506,10 @@ destinations, unknown private addresses), plus the „Auslastung der Adressberei
   nginx alias), light/dark via `prefers-color-scheme`, brand blue `#0062b3`.
 - No external scripts/CSS/fonts, no inline event handler attributes (`onclick=...`); attach
   listeners in JS. `style-src` allows inline style attributes, `script-src` is `'self'` only.
-- Sidebar navigation: Inventarabgleich, Aktuelle Leases, Firewall-Log, Dienste, Systemlog,
+- Sidebar navigation: Inventarabgleich, Aktuelle Leases, TFK-Router-Log, Dienste, Systemlog,
   Netzwerkaktivität, Verlauf, Updates. Status bar: connection chip
-  („Verbunden als <OPNsense-Benutzer>“), fullest pool chip („<Label> zu <N> % belegt“) when a
-  pool has usage, version `v<version>`, and buttons „Geräte“ / „Trennen“ / „Zugangsdaten löschen“.
+  („Angemeldet als <OPNsense-Benutzer>“), fullest pool chip („<Label> zu <N> % belegt“) when a
+  pool has usage, version `v<version>`, and buttons „Geräte“ / „Trennen“ / „Gespeicherte Zugangsdaten löschen“.
 - Login screen: appliance URL from `config.opnsense_url`, username prefilled, password field,
   button „Anmelden“; note that credentials are stored encrypted for the IServ user for automatic
   login; error banner; when `saved` is true also „Mit gespeicherten Zugangsdaten verbinden“.

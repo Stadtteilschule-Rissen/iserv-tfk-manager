@@ -36,14 +36,14 @@ if (preg_match('#^/assets/([a-z0-9_-]+\.(js|css))$#', $rel, $m)) {
     exit;
 }
 
-// Remote executor API for the iPad app (bearer tokens, no browser session/cookies).
+// Remote executor API for paired apps (bearer tokens, no browser session/cookies).
 if ($rel === '/remote-api' || str_starts_with($rel, '/remote-api/')) {
     require_once __DIR__ . '/lib/remote.php';
     remote_handle((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'), substr($rel, strlen('/remote-api')), $cfg, $iserv, $base);
 }
 
 $frameAncestors = $iserv !== '' ? $iserv : "'self'";
-header("Content-Security-Policy: frame-ancestors {$frameAncestors}; default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self' tfkmanager:");
+header("Content-Security-Policy: frame-ancestors {$frameAncestors}; default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self' tfkmanager: http://127.0.0.1:*");
 header('Referrer-Policy: no-referrer');
 header('X-Content-Type-Options: nosniff');
 header('Cache-Control: no-store');
@@ -137,8 +137,8 @@ function index_pair_confirm(array $request, string $user, string $iserv): never
 {
     $device = (string)($request['device_name'] ?? 'Gerät');
     $csrf = (string)($_SESSION['csrf'] ?? '');
-    $body = '<p>Die iPad-App möchte sich mit diesem IServ verbinden und TFK Manager aus der Ferne bedienen.</p>'
-        . '<dl><dt>Gerät</dt><dd>' . index_esc($device) . '</dd>'
+    $body = '<p>Die App möchte sich mit diesem IServ verbinden und TFK Manager aus der Ferne bedienen.</p>'
+        . '<dl><dt>Gerätename</dt><dd>' . index_esc($device) . '</dd>'
         . '<dt>IServ-Benutzer</dt><dd>' . index_esc($user) . '</dd>'
         . '<dt>IServ</dt><dd>' . index_esc($iserv) . '</dd></dl>'
         . '<p>Nach dem Koppeln kann die App mit Ihrem OPNsense-Zugang Leases lesen und ändern, solange sie unter „Geräte“ nicht widerrufen wird.</p>'
@@ -150,38 +150,43 @@ function index_pair_confirm(array $request, string $user, string $iserv): never
 
 $redirectUri = rtrim((string)($cfg['base_url'] ?? ''), '/') . '/callback';
 
-// --- Device pairing for the iPad app (ASWebAuthenticationSession) -----------
+// --- Device pairing for paired apps (ASWebAuthenticationSession / loopback) -
 if ($rel === '/remote/pair' || $rel === '/remote/pair/') {
     if (empty($cfg['remote_enabled'])) {
-        index_pair_page(403, 'Remote-Zugriff deaktiviert', '<p>Der Remote-Zugriff ist auf diesem IServ nicht aktiviert. Aktivieren Sie die Einstellung <code>TfkmanagerRemoteEnabled</code> unter Verwaltung &gt; Einstellungen &gt; Modul: TFK Manager und führen Sie <code>iservchk</code> aus.</p>');
+        index_pair_page(403, 'Remote-Zugriff deaktiviert', '<p>Remote-Zugriff ist auf diesem IServ nicht aktiviert. Aktivieren Sie die Einstellung <code>TfkmanagerRemoteEnabled</code> unter Verwaltung &gt; Einstellungen &gt; Modul: TFK Manager und führen Sie <code>iservchk</code> aus.</p>');
     }
     $pairMethod = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
     if ($pairMethod === 'POST') {
         if (empty($_SESSION['uid'])) {
-            index_pair_page(403, 'Anmeldung erforderlich', '<p>Bitte starten Sie die Kopplung erneut.</p>');
+            index_pair_page(403, 'Anmeldung erforderlich', '<p>IServ-Anmeldung erforderlich. Bitte die Kopplung erneut starten.</p>');
         }
         $postedCsrf = (string)($_POST['csrf'] ?? '');
         $sessionCsrf = (string)($_SESSION['csrf'] ?? '');
         if ($sessionCsrf === '' || $postedCsrf === '' || !hash_equals($sessionCsrf, $postedCsrf)) {
-            index_pair_page(403, 'Ungültige Sitzung', '<p>Die Sitzung ist abgelaufen. Bitte starten Sie die Kopplung erneut.</p>');
+            index_pair_page(403, 'Ungültige Sitzung', '<p>Die Sitzung ist abgelaufen. Bitte die Kopplung erneut starten.</p>');
         }
         $pairRequest = devices_request_valid($_SESSION['pair_request'] ?? null);
         if ($pairRequest === null) {
-            index_pair_page(400, 'Keine Kopplungsanfrage', '<p>Es liegt keine gültige Kopplungsanfrage vor. Bitte starten Sie die Kopplung erneut.</p>');
+            index_pair_page(400, 'Keine Kopplungsanfrage', '<p>Keine Kopplungsanfrage vorhanden. Bitte die Kopplung erneut starten.</p>');
         }
         $pairAction = (string)($_POST['action'] ?? '');
         $pairState = (string)($pairRequest['state'] ?? '');
+        $pairRedirect = (string)($pairRequest['redirect_uri'] ?? TFK_PAIR_REDIRECT_URI);
         if ($pairAction === 'confirm') {
             $created = devices_create_pairing_code($pairRequest, (int)$_SESSION['uid'], (string)($_SESSION['iserv_user'] ?? ''), time());
             unset($_SESSION['pair_request']);
             if (empty($created['ok'])) {
-                index_pair_page(400, 'Kopplung fehlgeschlagen', '<p>' . index_esc((string)($created['error'] ?? 'Kopplung fehlgeschlagen.')) . '</p>');
+                $failMessage = trim((string)($created['error'] ?? ''));
+                if ($failMessage === '') {
+                    $failMessage = 'Kopplung fehlgeschlagen. Bitte erneut versuchen.';
+                }
+                index_pair_page(400, 'Kopplung fehlgeschlagen', '<p>' . index_esc($failMessage) . '</p>');
             }
-            header('Location: ' . devices_pair_redirect_url(['code' => (string)$created['code'], 'state' => $pairState]), true, 302);
+            header('Location: ' . devices_pair_redirect_url(['code' => (string)$created['code'], 'state' => $pairState], $pairRedirect), true, 302);
             exit;
         }
         unset($_SESSION['pair_request']);
-        header('Location: ' . devices_pair_redirect_url(['error' => 'access_denied', 'state' => $pairState]), true, 302);
+        header('Location: ' . devices_pair_redirect_url(['error' => 'access_denied', 'state' => $pairState], $pairRedirect), true, 302);
         exit;
     }
     $hasPairParams = array_key_exists('redirect_uri', $_GET) || array_key_exists('code_challenge', $_GET);
@@ -198,11 +203,11 @@ if ($rel === '/remote/pair' || $rel === '/remote/pair/') {
         $_SESSION['oauth_return'] = '/remote/pair';
     } else {
         if (empty($_SESSION['uid'])) {
-            index_pair_page(400, 'Ungültige Kopplungsanfrage', '<p>Bitte starten Sie die Kopplung aus der iPad-App erneut.</p>');
+            index_pair_page(400, 'Ungültige Kopplungsanfrage', '<p>Ungültige Kopplungsanfrage. Bitte die Kopplung erneut starten.</p>');
         }
         $pairRequest = devices_request_valid($_SESSION['pair_request'] ?? null);
         if ($pairRequest === null) {
-            index_pair_page(400, 'Keine Kopplungsanfrage', '<p>Bitte starten Sie die Kopplung aus der iPad-App erneut.</p>');
+            index_pair_page(400, 'Keine Kopplungsanfrage', '<p>Keine Kopplungsanfrage vorhanden. Bitte die Kopplung erneut starten.</p>');
         }
         index_pair_confirm($pairRequest, (string)($_SESSION['iserv_user'] ?? ''), $iserv);
     }

@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-// Remote executor API for the iPad app: Bearer device tokens, no browser session/cookies.
+// Remote executor API for paired apps: Bearer device tokens, no browser session/cookies.
 // Reuses the web operation handlers in api.php with per-device server-side state.
 
 require_once __DIR__ . '/bootstrap.php';

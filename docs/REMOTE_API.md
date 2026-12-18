@@ -1,9 +1,10 @@
-# TFK Manager – Remote-API für die iPad-App (Version 1.1.0)
+# TFK Manager – Remote-API für gekoppelte Apps (Version 1.1.0)
 
-Die Remote-API erlaubt der iPad-App, OPNsense-Operationen über eine IServ-Instanz auszuführen,
-wenn die Firewall aus dem mobilen Netz nicht direkt erreichbar ist. Sie verwendet dieselben
-Operationen und JSON-Formen wie die Web-API in [`docs/API.md`](API.md), authentifiziert Geräte
-aber mit Bearer-Tokens statt mit Browser-Session und CSRF-Token.
+Die Remote-API erlaubt gekoppelten Apps (iPad-App und Desktop-App), OPNsense-Operationen über
+eine IServ-Instanz auszuführen, wenn der TFK Router aus dem mobilen Netz nicht direkt erreichbar
+ist. Sie verwendet dieselben Operationen und JSON-Formen wie die Web-API in
+[`docs/API.md`](API.md), authentifiziert Geräte aber mit Bearer-Tokens statt mit
+Browser-Session und CSRF-Token.
 
 - Paketversion: `1.1.0` (`version` in Antworten)
 - Produktkennung: `iserv-tfk-manager`
@@ -13,8 +14,11 @@ aber mit Bearer-Tokens statt mit Browser-Session und CSRF-Token.
   Gerätegebundene OPNsense-Cookies liegen in einer eigenen serverseitigen PHP-Session
   (`TFKREMOTE`), vorbereitete/laufende Stapel persistent im Stapelspeicher des IServ
   (`batches/`, 24 h TTL); beides überdauert einen Token-Refresh.
-- Pairing-Seite: `GET/POST <iserv>/tfk-manager/remote/pair` (HTML, deutsch); das
-  Redirect-Schema ist fest `tfkmanager://pair` (`TFK_PAIR_REDIRECT_URI`).
+- Pairing-Seite: `GET/POST <iserv>/tfk-manager/remote/pair` (HTML, deutsch); erlaubte
+  `redirect_uri`-Werte sind das feste App-Schema `tfkmanager://pair` (`TFK_PAIR_REDIRECT_URI`)
+  und für die Desktop-App eine Loopback-Adresse `http://127.0.0.1:<port>/pair`
+  (Port 1024–65535, keine führenden Nullen, reines HTTP, Host exakt `127.0.0.1`, Pfad exakt
+  `/pair`, ohne Query/Fragment/Userinfo).
 - Basis-Pfad: Die URLs unterhalb werden mit dem üblichen Basis-Pfad `/tfk-manager` gezeigt.
   Der Pfad stammt aus `config.base_url`; die App sollte die von `meta` gelieferten Werte
   `instance`, `api_base` und `pair_url` verwenden.
@@ -102,14 +106,18 @@ Fehler: falsche Methode (z. B. `POST`) → HTTP 405 `method_not_allowed`; unbeka
    `code_challenge = BASE64URL(SHA256(ASCII(code_verifier)))` (43 Zeichen Base64url ohne
    Padding). Außerdem erzeugt sie einen zufälligen `state` (nicht leer, höchstens 256 Zeichen,
    keine Steuerzeichen) und merkt sich beides.
-3. Die App öffnet die Pairing-Seite in `ASWebAuthenticationSession` (Callback-Schema
-   `tfkmanager`):
+3. Die App öffnet die Pairing-Seite in `ASWebAuthenticationSession` (iOS, Callback-Schema
+   `tfkmanager`) oder einem Browser mit lokalem Loopback-Listener (Desktop):
 
    ```text
    GET <pair_url>?redirect_uri=tfkmanager%3A%2F%2Fpair&state=<state>&code_challenge=<challenge>&code_challenge_method=S256&device_name=<optional>
    ```
 
-   `redirect_uri` muss dekodiert exakt `tfkmanager://pair` sein. `device_name` ist optional;
+   Für die Desktop-App kann `redirect_uri` stattdessen `http://127.0.0.1:<port>/pair`
+   (URL-kodiert) sein. Erlaubt sind ausschließlich dekodiert exakt `tfkmanager://pair` oder
+   `http://127.0.0.1:<port>/pair` mit dezimalem Port 1024–65535 ohne führende Nullen, reinem
+   `http://`, Host exakt `127.0.0.1`, Pfad exakt `/pair` und ohne Query, Fragment oder Userinfo.
+   Der Standard und bestehende iOS-Vertrag bleibt `tfkmanager://pair`. `device_name` ist optional;
    der Wert wird bereinigt (Zeilenumbrüche/Tabs werden zu Leerzeichen, Steuerzeichen entfernt,
    Leerzeichen am Rand entfernt), auf 80 Zeichen gekürzt und ist bei leerem Wert `Gerät`.
 
@@ -117,25 +125,28 @@ Fehler: falsche Methode (z. B. `POST`) → HTTP 405 `method_not_allowed`; unbeka
    Pairing-Seite durch den IServ-OAuth-Login (Scopes `openid profile`) über den
    vertrauenswürdigen OAuth-Client des Pakets und kehrt danach zu `/remote/pair` zurück. Die App
    erhält niemals das OAuth-Client-Secret; es bleibt serverseitig im Paket. Die App muss
-   `redirect_uri` nicht auf den OAuth-Callback des Pakets setzen – der feste App-Callback bleibt
-   `tfkmanager://pair`.
-5. Die deutschsprachige Bestätigungsseite zeigt Gerät, IServ-Benutzer und IServ-Adresse und
+   `redirect_uri` nicht auf den OAuth-Callback des Pakets setzen – der App-Callback bleibt das
+   gewählte `redirect_uri` (`tfkmanager://pair` für iOS bzw. die Loopback-Adresse für Desktop).
+5. Die deutschsprachige Bestätigungsseite zeigt Gerätename, IServ-Benutzer und IServ-Adresse und
    erklärt, dass die App mit dem OPNsense-Zugang des Benutzers Leases lesen und ändern
    kann, bis sie unter „Geräte“ widerrufen wird. Sie enthält ein CSRF-geschütztes Formular
    (`POST /remote/pair`) mit den Buttons „Koppeln“ (`action=confirm`) und „Abbrechen“
    (`action=cancel`).
 6. Nach „Koppeln“ erzeugt der Server einen einmaligen Kopplungscode (43 Zeichen Base64url,
    Gültigkeit 120 Sekunden, nur als SHA-256-Hash gespeichert, an PKCE-Challenge, `state`,
-   Gerätename und IServ-Benutzer gebunden) und antwortet mit HTTP 302 auf:
+   Gerätename und IServ-Benutzer gebunden) und antwortet mit HTTP 302 auf das bei der Anfrage
+   übergebene, gespeicherte `redirect_uri`:
 
    ```text
    tfkmanager://pair?code=<kopplungscode>&state=<state>
+   http://127.0.0.1:<port>/pair?code=<kopplungscode>&state=<state>
    ```
 
    Nach „Abbrechen“ antwortet der Server mit HTTP 302 auf:
 
    ```text
    tfkmanager://pair?error=access_denied&state=<state>
+   http://127.0.0.1:<port>/pair?error=access_denied&state=<state>
    ```
 
 7. Die App prüft, dass der zurückgegebene `state` dem erzeugten entspricht, und wertet
@@ -149,7 +160,7 @@ Fehlerfälle der Seite:
 
 | Situation | HTTP | Anzeige |
 |---|---|---|
-| `redirect_uri` nicht `tfkmanager://pair` | 400 | „Ungültige Kopplungsanfrage“ / „Ungültige Weiterleitungsadresse.“ |
+| `redirect_uri` weder `tfkmanager://pair` noch gültige Loopback-Adresse `http://127.0.0.1:<port>/pair` (Port 1024–65535, keine führenden Nullen, reines HTTP, Host exakt `127.0.0.1`, Pfad exakt `/pair`, ohne Query/Fragment/Userinfo) | 400 | „Ungültige Kopplungsanfrage“ / „Ungültige Weiterleitungsadresse.“ |
 | `state` leer, > 256 Zeichen oder mit Steuerzeichen | 400 | „Ungültige Kopplungsanfrage“ / „Ungültiger Zustandsparameter.“ |
 | `code_challenge_method` nicht `S256` | 400 | „Ungültige Kopplungsanfrage“ / „Ungültige PKCE-Methode.“ |
 | `code_challenge` nicht 43 Zeichen `[A-Za-z0-9_-]` | 400 | „Ungültige Kopplungsanfrage“ / „Ungültige PKCE-Angabe.“ |
@@ -164,7 +175,7 @@ Anfrage ohne `Authorization`-Header, JSON-Body:
 
 ```json
 {
-  "code": "<code aus tfkmanager://pair?code=...>",
+  "code": "<code aus <redirect_uri>?code=...>",
   "code_verifier": "<ursprünglicher PKCE-Verifier, 43–128 Zeichen>"
 }
 ```
@@ -484,7 +495,7 @@ HTTP 200).
 | `batch/cancel` | Laufenden Stapel zwischen Teilen abbrechen | `{}` |
 | `leases/move/review` | Umwandlung dynamisch → statisch prüfen | `{"network": 0, "name": "...", "ip": "...", "mac": "...", "update_ip": true, "update_mac": true}` |
 | `leases/move/apply` | Umwandlung anwenden | Felder wie `review` plus `"action": "add"|"update"` |
-| `firewall/poll` | Firewall-Ereignisse für ein kurzes Zeitfenster abfragen | `{}` |
+| `firewall/poll` | TFK-Router-Ereignisse für ein kurzes Zeitfenster abfragen | `{}` |
 | `services/list` | OPNsense-Dienste laden | `{}` |
 | `services/action` | Dienst starten/neu starten/stoppen | `{"action": "start"|"restart"|"stop", "id": "..."}` |
 | `syslog/probe` | Systemlog auf Lesbarkeit prüfen | `{"log": "system"}` |
@@ -629,7 +640,7 @@ Die App kann zuerst den direkten OPNsense-Weg im Schulnetz versuchen und nur bei
 Nichterreichbarkeit auf die konfigurierte IServ-Instanz als Remote-Ausführer zurückfallen.
 Empfohlenes Verhalten:
 
-1. **Direkt zuerst:** Wenn die OPNsense-Firewall aus dem aktuellen Netz direkt erreichbar ist,
+1. **Direkt zuerst:** Wenn die TFK Router aus dem aktuellen Netz direkt erreichbar ist,
    nutze den direkten Weg. Sende IServ-Tokens niemals an die OPNsense oder an andere Hosts;
    Remote-Tokens werden ausschließlich an die konfigurierte IServ-Instanz über HTTPS gesendet.
    Wechselt die App wegen eines Fehlers vom direkten Weg auf Remote, darf ein Schreibvorgang
@@ -643,9 +654,12 @@ Empfohlenes Verhalten:
    Remote-Zugriff auf diesem IServ deaktiviert ist (Aktivierung durch `TfkmanagerRemoteEnabled`
    und `iservchk`), und starte keine Kopplung.
 3. **Koppeln:** Ohne gespeicherte Tokens öffnet die App `ASWebAuthenticationSession` mit dem
-   Callback-Schema `tfkmanager` und der Pairing-URL aus `meta`. `redirect_uri` ist fest
-   `tfkmanager://pair`; `state` und PKCE (`S256`) werden erzeugt und geprüft. Nach Bestätigung
-   durch den Benutzer tauscht die App `code` + `code_verifier` per `device/token` gegen Tokens.
+   Callback-Schema `tfkmanager` und der Pairing-URL aus `meta`. `redirect_uri` ist
+   `tfkmanager://pair` (iPad-App) oder für die Desktop-App `http://127.0.0.1:<port>/pair`
+   (Port 1024–65535, keine führenden Nullen, reines HTTP, Host exakt `127.0.0.1`, Pfad exakt
+   `/pair`, ohne Query/Fragment/Userinfo); `state` und PKCE (`S256`) werden erzeugt und geprüft.
+   Nach Bestätigung durch den Benutzer tauscht die App `code` + `code_verifier` per
+   `device/token` gegen Tokens.
    Speichere Access-Token, Refresh-Token, Ablaufzeiten und Geräte-ID im **Keychain** (z. B.
    gruppiert nach IServ-`instance`), nicht in `UserDefaults` oder Logs. Tokens, Kopplungscodes,
    PKCE-Verifier und `Authorization`-Header dürfen niemals protokolliert werden.
@@ -687,8 +701,10 @@ Empfohlenes Verhalten:
 
 - **Kein Client-Secret in der App:** Der Pairing-Login nutzt den vertrauenswürdigen,
   vertraulichen IServ-OAuth-Client des Pakets serverseitig (`/var/lib/iserv/auth/clients/tfkmanager.json`
-  bzw. die OAuth-Zugangsdaten des Dienstes). Die iPad-App erhält kein Client-Secret. Der
-  App-Redirect ist fest `tfkmanager://pair` (`TFK_PAIR_REDIRECT_URI`).
+  bzw. die OAuth-Zugangsdaten des Dienstes). Die App erhält kein Client-Secret. Der App-Redirect
+  ist entweder fest `tfkmanager://pair` (`TFK_PAIR_REDIRECT_URI`) oder für die Desktop-App die
+  exakte Loopback-Adresse `http://127.0.0.1:<port>/pair` (Port 1024–65535, keine führenden
+  Nullen, reines HTTP, Host exakt `127.0.0.1`, Pfad exakt `/pair`, ohne Query/Fragment/Userinfo).
 - **PKCE und Einmalcode:** `code_challenge_method` ist ausschließlich `S256`; die Challenge hat
   43 Base64url-Zeichen. Der Kopplungscode ist 43 Zeichen Base64url (256 Bit Zufall), 120 Sekunden
   gültig, an die PKCE-Challenge, `state`, den Gerätenamen und den IServ-Benutzer gebunden und wird
@@ -753,7 +769,7 @@ curl -sS "$API/meta"
 
 ### Kopplungscode gegen Tokens tauschen
 
-`code` stammt aus dem Redirect `tfkmanager://pair?code=...&state=...`; `code_verifier` ist der
+`code` stammt aus dem Redirect `<redirect_uri>?code=...&state=...` (z. B. `tfkmanager://pair?code=...&state=...` oder `http://127.0.0.1:<port>/pair?code=...&state=...`); `code_verifier` ist der
 ursprüngliche PKCE-Verifier, dessen S256-Challenge beim Öffnen der Pairing-Seite gesendet wurde.
 
 ```bash

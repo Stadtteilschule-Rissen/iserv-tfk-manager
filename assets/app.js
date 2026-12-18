@@ -27,12 +27,12 @@
     added: { label: 'Neu', cls: 'success' },
     conflict: { label: 'Konflikt', cls: 'warning' },
     duplicate: { label: 'Doppelt', cls: 'neutral' },
-    missing: { label: 'Nur auf OPNsense-Router', cls: 'danger' },
+    missing: { label: 'Nur vorhanden', cls: 'danger' },
     same: { label: 'Unverändert', cls: 'muted' }
   };
   var STATUS_ORDER = ['added', 'conflict', 'duplicate', 'missing', 'same'];
   var VERBS = { add: 'Hinzufügen', update: 'Aktualisieren', delete: 'Löschen', iserv_add: 'In IServ anlegen' };
-  var SERVICE_ACTIONS = { start: 'Starten', restart: 'Neustarten', stop: 'Stoppen' };
+  var SERVICE_ACTIONS = { start: 'Starten', restart: 'Neu starten', stop: 'Stoppen' };
   var CONFIDENCE_LABELS = { high: 'hoch', medium: 'mittel', low: 'niedrig' };
   var FIREWALL_LIMIT = 500;
   var FIREWALL_POLL_MS = 500;
@@ -47,16 +47,16 @@
     {
       id: 'inventory', label: 'Inventarabgleich',
       title: 'Inventarabgleich',
-      desc: 'Inventar mit den statischen Leases auf dem OPNsense-Router vergleichen, Unterschiede prüfen und gesammelt anwenden.'
+      desc: 'Inventar-CSV mit den Reservierungen auf dem TFK Router vergleichen, Unterschiede prüfen und als einen Stapel anwenden.'
     },
     {
       id: 'leases', label: 'Aktuelle Leases',
       title: 'Aktuelle Leases',
-      desc: 'Vom OPNsense-Router ausgelesene DHCP-Leases: statische und dynamische Leases. Dynamische Leases in statische Leases umwandeln oder beide Listen exportieren.'
+      desc: 'Was der TFK Router gerade vergeben hat: statische Reservierungen und dynamische Leases. Dynamische Leases in Reservierungen umwandeln oder beide Listen exportieren.'
     },
     {
-      id: 'firewall', label: 'Firewall-Log',
-      title: 'Firewall-Log',
+      id: 'firewall', label: 'TFK-Router-Log',
+      title: 'TFK-Router-Log',
       desc: 'Erlaubte, blockierte und umgeleitete Verbindungen live von OPNsense.'
     },
     {
@@ -72,12 +72,12 @@
     {
       id: 'activity', label: 'Netzwerkaktivität',
       title: 'Netzwerkaktivität',
-      desc: 'Lease- und Firewall-Analyse pro Segment und Gerät.'
+      desc: 'Lease- und TFK-Router-Analyse pro Segment und Gerät.'
     },
     {
       id: 'history', label: 'Verlauf',
       title: 'Verlauf',
-      desc: 'Aufgezeichnete Lease-Änderungen und Ergebnisse.'
+      desc: 'Aufgezeichnete Lease-Änderungen und Stapelergebnisse.'
     },
     {
       id: 'updates', label: 'Updates',
@@ -623,7 +623,7 @@
     var box = el('div', { class: 'boot-screen' },
       el('div', { class: 'boot-card' },
         el('div', { class: 'brand login-brand' }, brandMark(), el('span', { class: 'brand-name', text: 'TFK Manager' })),
-        el('p', { class: 'muted', text: 'Lade…' })
+        el('p', { class: 'muted', text: 'Wird geladen…' })
       )
     );
     appEl.appendChild(box);
@@ -638,10 +638,10 @@
       brandMark(),
       el('span', { class: 'brand-name', text: 'TFK Manager' })
     ));
-    card.appendChild(el('h1', { class: 'login-title', text: 'Anmeldung bei OPNsense' }));
+    card.appendChild(el('h1', { class: 'login-title', text: 'OPNsense-Anmeldung' }));
     if (S.config.opnsense_url) {
       card.appendChild(el('div', { class: 'login-url' },
-        el('span', { class: 'muted', text: 'OPNsense-Router:' }),
+        el('span', { class: 'muted', text: 'TFK-Router-URL:' }),
         ' ',
         el('span', { class: 'mono', text: S.config.opnsense_url })
       ));
@@ -705,7 +705,7 @@
 
     card.appendChild(el('p', {
       class: 'login-note muted small',
-      text: 'Die Zugangsdaten werden verschlüsselt für dieses IServ-Konto gespeichert und für die automatische Anmeldung am OPNsense-Router verwendet.'
+      text: 'Die Zugangsdaten werden verschlüsselt für dieses IServ-Konto gespeichert und für die automatische Anmeldung an der OPNsense verwendet.'
     }));
 
     appEl.appendChild(el('div', { class: 'login-screen' }, card));
@@ -762,7 +762,7 @@
       S.login.retry = false;
     } else {
       if (!S.login.username && S.opnsense.username) S.login.username = String(S.opnsense.username);
-      S.login.error = res.error || 'Verbindung zum OPNsense-Router fehlgeschlagen.';
+      S.login.error = res.error || 'Verbindung zu OPNsense fehlgeschlagen.';
       S.login.retry = true;
     }
     if (S.screen === 'login' && !S.connected) {
@@ -882,7 +882,7 @@
     var user = (S.opnsense && S.opnsense.username) ? String(S.opnsense.username) : (S.config.opnsense_url || 'OPNsense');
     left.appendChild(el('span', { class: 'chip success' },
       el('span', { class: 'dot', 'aria-hidden': 'true' }),
-      el('span', { text: 'Verbunden als ' + user })
+      el('span', { text: 'Angemeldet als ' + user })
     ));
 
     var fullest = fullestPoolInfo();
@@ -909,7 +909,7 @@
       onclick: function () { return disconnectOpn(); }
     });
     setBtnState(disBtn, S.statusBusy, S.statusBusy && S.statusBusyAction === 'disconnect');
-    var forgetBtn = mkButton('Zugangsdaten löschen', {
+    var forgetBtn = mkButton('Gespeicherte Zugangsdaten löschen', {
       cls: 'secondary small',
       onclick: function () { openForgetModal(); }
     });
@@ -928,7 +928,7 @@
     S.statusBusyAction = '';
     if (res.ok) {
       applyOpnsense(res.opnsense || { connected: false, saved: !!(S.opnsense && S.opnsense.saved), disconnected: true });
-      leaveApp('Getrennt.');
+      leaveApp('Getrennt. Gespeicherte Zugangsdaten wurden beibehalten.');
     } else if (S.connected) {
       updateStatusBar();
       toast(res.error || 'Trennen fehlgeschlagen.', 'error');
@@ -944,12 +944,12 @@
       onClose: function () { st.closed = true; }
     });
     m.body.appendChild(el('p', {
-      text: 'Gespeicherte OPNsense-Zugangsdaten für dieses IServ-Konto wirklich löschen? Die automatische Anmeldung ist danach nicht mehr möglich.'
+      text: 'Gespeicherte OPNsense-Zugangsdaten für dieses IServ-Konto wirklich löschen? Die automatische Anmeldung ist danach nicht mehr möglich, und andere gekoppelte Geräte werden abgemeldet.'
     }));
     var errSlot = el('div');
     m.body.appendChild(errSlot);
     var cancelBtn = button('Abbrechen', 'secondary', function () { if (!st.pending) closeModal(); });
-    var confirmBtn = mkButton('Zugangsdaten löschen', { cls: 'danger' });
+    var confirmBtn = mkButton('Gespeicherte Zugangsdaten löschen', { cls: 'danger' });
     var sync = function () {
       if (st.closed) return;
       setBanner(errSlot, st.error, 'danger');
@@ -1015,14 +1015,14 @@
     });
 
     var listView = el('div', {},
-      el('p', { text: 'Gekoppelte Geräte (z. B. die iPad-App), die TFK Manager über die Remote-API bedienen.' }),
+      el('p', { text: 'Gekoppelte Geräte, die TFK Manager über die Remote-API bedienen können.' }),
       el('p', {
         class: 'hint',
-        text: 'Zum Koppeln öffnet die iPad-App die Kopplungsseite des IServ und bestätigt die Anfrage hier im Browser. Danach erscheint das Gerät in dieser Liste.'
+        text: 'Zum Koppeln öffnet die App die Kopplungsseite des IServ und bestätigt die Anfrage hier im Browser. Danach erscheint das Gerät in dieser Liste.'
       })
     );
     if (!S.remoteEnabled) {
-      listView.appendChild(banner('Die Remote-API ist derzeit deaktiviert. Aktiviere sie unter Verwaltung > Einstellungen > Modul: TFK Manager (Einstellung TfkmanagerRemoteEnabled = 1) und führe iservchk aus.', 'warning'));
+      listView.appendChild(banner('Die Remote-API ist derzeit deaktiviert. Geräte können erst wieder gekoppelt werden, wenn TfkmanagerRemoteEnabled = 1 gesetzt und iservchk ausgeführt wurde.', 'warning'));
     }
     var errSlot = el('div');
     var listSlot = el('div');
@@ -1048,7 +1048,7 @@
       st.revokeError = '';
       sync();
     });
-    var confirmBtn = mkButton('Widerrufen', {
+    var confirmBtn = mkButton('Gerät widerrufen', {
       cls: 'danger',
       onclick: function () { return confirmRevoke(); }
     });
@@ -1112,7 +1112,7 @@
       var lastSeen = d && d.last_seen_at !== null && d.last_seen_at !== undefined && d.last_seen_at !== ''
         ? formatDeviceTime(d.last_seen_at)
         : 'noch nie';
-      var revokeBtn = mkButton('Zugang widerrufen', {
+      var revokeBtn = mkButton('Gerät widerrufen', {
         cls: 'danger small',
         onclick: function () {
           if (st.revoking) return;
@@ -1157,7 +1157,7 @@
       }
       clear(listSlot);
       if (st.loading && !st.devices) {
-        listSlot.appendChild(el('div', { class: 'empty-state', text: 'Lade…' }));
+        listSlot.appendChild(el('div', { class: 'empty-state', text: 'Wird geladen…' }));
       } else if (Array.isArray(st.devices)) {
         if (st.devices.length === 0) {
           listSlot.appendChild(el('div', { class: 'empty-state', text: 'Keine gekoppelten Geräte.' }));
@@ -1444,7 +1444,7 @@
       if (Number(u.clashes) > 0) {
         block.appendChild(el('div', {
           class: 'pool-warn',
-          text: u.clashes + ' Adressen aus statischen Leases werden dynamisch an andere Geräte vergeben.'
+          text: u.clashes + ' reservierte Adressen werden dynamisch an andere Geräte vergeben.'
         }));
       }
       if (Number(item.peak) > 0) {
@@ -1614,7 +1614,7 @@
         S.leases.poolEditDirty = true;
       });
       inputs.push({ start: startInp, end: endInp });
-      var db = mkButton('Vom OPNsense-Router erkennen', { cls: 'secondary small' });
+      var db = mkButton('Vom TFK Router erkennen', { cls: 'secondary small' });
       db.addEventListener('click', guard(function () { return doDetect(i); }));
       detectBtns.push(db);
       rangesGrid.appendChild(el('div', { class: 'range-row' },
@@ -1963,8 +1963,8 @@
       return st.choices.some(function (c) { return c.verb === verb; });
     });
     batchVerbs.forEach(function (verb) {
-      var allBtn = mkButton('Alle ' + VERBS[verb] + ' auswählen', { cls: 'secondary small' });
-      var noneBtn = mkButton('Alle ' + VERBS[verb] + ' abwählen', { cls: 'secondary small' });
+      var allBtn = mkButton('Alle auswählen: ' + VERBS[verb], { cls: 'secondary small' });
+      var noneBtn = mkButton('Abwählen: ' + VERBS[verb], { cls: 'secondary small' });
       allBtn.addEventListener('click', guard(function () { setGroupSelection(verb, true); }));
       noneBtn.addEventListener('click', guard(function () { setGroupSelection(verb, false); }));
       groupBtns[verb] = { all: allBtn, none: noneBtn };
@@ -1995,7 +1995,7 @@
         blockerIds.push(bid);
         row.appendChild(el('div', {
           class: 'blocker-line', id: bid,
-          text: 'Auswählen dieser Aktualisierung löscht auch ' + leaseLabel(b) + ' · ' + leaseIp(b) + ' · ' + leaseMac(b)
+          text: 'Diese Aktualisierung löscht außerdem ' + leaseLabel(b) + ' · ' + leaseIp(b) + ' · ' + leaseMac(b)
         }));
       });
       if (c.blockers.length) cb.setAttribute('aria-describedby', blockerIds.join(' '));
@@ -2027,10 +2027,10 @@
 
     var reportSlot = el('div', { class: 'report-slot' });
 
-    var cancelBtn = mkButton('Anwenden abbrechen', { cls: 'secondary' });
+    var cancelBtn = mkButton('Restliche abbrechen', { cls: 'secondary' });
     cancelBtn.hidden = true;
     var closeBtn = button('Schließen', 'secondary', function () { closeModal(); });
-    var primaryBtn = mkButton('Probelauf starten', { cls: 'primary' });
+    var primaryBtn = mkButton('Vorschau ausführen', { cls: 'primary' });
     primaryBtn.addEventListener('click', guard(function () {
       if (st.dryRun) return runDry(st);
       return runLive(st);
@@ -2085,7 +2085,7 @@
       targetLine.textContent = 'Ziel: ' + (S.config.opnsense_url || '') + (hasIservChoice ? ' / IServ' : '') + ' · ' + st.label;
 
       var selectedCount = selectedChoiceIds(st).length;
-      var primaryLabel = st.dryRun ? 'Probelauf starten' : 'Ausgewählte Änderungen anwenden';
+      var primaryLabel = st.dryRun ? 'Vorschau ausführen' : 'Ausgewählte Änderungen anwenden';
       setBtnLabel(primaryBtn, primaryLabel);
       primaryBtn.classList.toggle('primary', st.dryRun);
       primaryBtn.classList.toggle('danger', !st.dryRun);
@@ -2325,7 +2325,7 @@
       original: mode === 'edit' ? { name: rowName, ip: rowIp, mac: rowMac } : null
     };
     var titles = {
-      move: 'Dynamisches Lease zu statisch verschieben',
+      move: 'Dynamisches Lease in statisch umwandeln',
       create: 'Neues statisches Lease anlegen',
       edit: 'Statisches Lease bearbeiten'
     };
@@ -2341,7 +2341,7 @@
         st.closed = true;
         if (st.debounceTimer) { clearTimeout(st.debounceTimer); st.debounceTimer = null; }
         st.reviewSeq++;
-        if (st.cancelToast) toast((mode === 'move' ? 'Verschieben' : 'Bearbeiten') + ' abgebrochen.', 'info');
+        if (st.cancelToast) toast((mode === 'move' ? 'Umwandeln' : 'Bearbeiten') + ' abgebrochen.', 'info');
       }
     });
     st.modal = m;
@@ -2373,7 +2373,7 @@
       st.cancelToast = true;
       closeModal();
     });
-    var primaryLabel = mode === 'edit' ? 'Lease aktualisieren' : (mode === 'create' ? 'Lease anlegen' : 'Zu Statik verschieben');
+    var primaryLabel = mode === 'edit' ? 'Lease aktualisieren' : (mode === 'create' ? 'Lease anlegen' : 'In statisch umwandeln');
     var primaryAction = mode === 'edit' ? 'update' : 'add';
     var footMove = mkButton(primaryLabel, { cls: 'primary' });
     footMove.addEventListener('click', guard(function () { return applyMove(primaryAction); }));
@@ -2471,10 +2471,10 @@
       var r = st.report;
       if (r) {
         [
-          ['ip', 'IP belegt'],
-          ['name', 'Name belegt'],
-          ['mac', 'MAC belegt'],
-          ['exists', 'Bereits als Lease vorhanden']
+          ['ip', 'IP vergeben'],
+          ['name', 'Name vergeben'],
+          ['mac', 'MAC vergeben'],
+          ['exists', 'Bereits reserviert']
         ].forEach(function (pair) {
           var lease = r[pair[0]];
           if (lease) {
@@ -2487,7 +2487,7 @@
         if (r.free_ip || r.free_name) {
           var sugg = el('div', { class: 'suggestion-row' });
           if (r.free_ip) {
-            var bIp = mkButton('Vorgeschlagene IP ' + r.free_ip + ' übernehmen', { cls: 'secondary small' });
+            var bIp = mkButton('Vorgeschlagene IP ' + r.free_ip + ' verwenden', { cls: 'secondary small' });
             setBtnState(bIp, false, st.applying);
             bIp.disabled = !!st.applying;
             bIp.addEventListener('click', guard(function () {
@@ -2499,7 +2499,7 @@
             sugg.appendChild(bIp);
           }
           if (r.free_name) {
-            var bName = mkButton('Vorgeschlagenen Namen ' + r.free_name + ' übernehmen', { cls: 'secondary small' });
+            var bName = mkButton('Vorgeschlagenen Namen ' + r.free_name + ' verwenden', { cls: 'secondary small' });
             setBtnState(bName, false, st.applying);
             bName.disabled = !!st.applying;
             bName.addEventListener('click', guard(function () {
@@ -2517,7 +2517,7 @@
           var block = el('div', { class: 'target-block' });
           block.appendChild(el('div', {
             class: 'target-title',
-            text: 'Bestehendes Lease aktualisieren · ' + leaseLabel(target)
+            text: 'Bestehende Reservierung aktualisieren · ' + leaseLabel(target)
           }));
           block.appendChild(el('div', { class: 'mono small', text: leaseIp(target) + '   ' + leaseMac(target) }));
           var cbIp = el('input', { type: 'checkbox' });
@@ -2546,7 +2546,7 @@
           } else {
             block.appendChild(el('div', { class: 'plan-line text-danger', text: upd.error || 'Aktualisierung nicht möglich.' }));
           }
-          var updBtn = mkButton('Bestehendes Lease aktualisieren', { cls: 'primary' });
+          var updBtn = mkButton('Statischen Eintrag aktualisieren', { cls: 'primary' });
           setBtnState(updBtn, !(upd.ok && !st.loadingReview), st.applying && st.applyAction === 'update');
           updBtn.disabled = !(upd.ok && !st.loadingReview) || st.applying;
           updBtn.addEventListener('click', guard(function () { return applyMove('update'); }));
@@ -2564,7 +2564,7 @@
           reviewSlot.appendChild(el('div', { class: 'text-danger lease-error', text: String(r.lease_error) }));
         }
       } else if (st.loadingReview) {
-        reviewSlot.appendChild(el('div', { class: 'muted', text: 'Prüfe Leases…' }));
+        reviewSlot.appendChild(el('div', { class: 'muted', text: 'Aktuelle statische Reservierungen werden geprüft…' }));
       }
       if (st.loadingReview && r) {
         reviewSlot.appendChild(el('div', { class: 'muted small', text: 'Prüfe…' }));
@@ -2603,7 +2603,7 @@
     var delBtn = mkButton('Lease löschen', { cls: 'danger' });
     m.body.append(
       errorSlot,
-      el('p', { class: 'hint', text: 'Dieses statische Lease auf dem OPNsense-Router wirklich löschen?' }),
+      el('p', { class: 'hint', text: 'Dieses statische Lease auf dem TFK Router wirklich löschen?' }),
       el('div', { class: 'lease-line' },
         el('strong', { text: leaseLabel(lease) }),
         el('div', { class: 'mono', text: leaseIp(lease) + '   ' + leaseMac(lease) })
@@ -2643,7 +2643,7 @@
   }
 
   function mountLeases(content, headerActions) {
-    var refreshBtn = mkButton('Leases aktualisieren', { cls: 'primary' });
+    var refreshBtn = mkButton('Alle Leases aktualisieren', { cls: 'primary' });
     refreshBtn.addEventListener('click', guard(manualRefreshLeases));
     var autoCheck = el('input', { type: 'checkbox', id: 'leases-auto-refresh' });
     autoCheck.checked = !!S.leases.autoRefresh;
@@ -2695,7 +2695,7 @@
       var tb = el('button', { type: 'button', class: 'tab', text: v.label, role: 'tab' });
       tb.addEventListener('click', guard(function () { S.leases.activeVlanTab = i; sync(); }));
       staticTabs.appendChild(tb);
-      var eb = button('Export ' + v.label + ' CSV', 'secondary small', function () { exportStaticCsv(i); });
+      var eb = button(v.label + ' als CSV exportieren…', 'secondary small', function () { exportStaticCsv(i); });
       staticExportBtns.push(eb);
       staticExportWrap.appendChild(eb);
     });
@@ -2761,7 +2761,7 @@
       if (!snap) {
         staticTableSlot.appendChild(el('div', {
           class: 'empty-state',
-          text: S.leases.loading ? 'Lade…' : 'Keine statischen Leases geladen.'
+          text: S.leases.loading ? 'Wird geladen…' : 'Keine statischen Leases geladen.'
         }));
       } else if (!rows.length) {
         staticTableSlot.appendChild(el('div', { class: 'empty-state', text: 'Keine statischen Leases vorhanden.' }));
@@ -2806,14 +2806,14 @@
       if (!dyn) {
         dynTableSlot.appendChild(el('div', {
           class: 'empty-state',
-          text: S.leases.loading ? 'Lade…' : 'Keine dynamischen Leases geladen.'
+          text: S.leases.loading ? 'Wird geladen…' : 'Keine dynamischen Leases geladen.'
         }));
       } else if (!visibleDyn.length) {
         dynTableSlot.appendChild(el('div', { class: 'empty-state', text: 'Keine dynamischen Leases geladen.' }));
       } else {
         var dtab = el('table', { class: 'data-table' });
         dtab.appendChild(el('thead', null, el('tr', null,
-          ['Status', 'Schnittstelle', 'Hostname', 'IP', 'MAC', 'Start', 'Ende', 'Aktion'].map(function (t) {
+          ['Status', 'Schnittstelle', 'Hostname', 'IP', 'MAC', 'Beginn', 'Ende', 'Aktion'].map(function (t) {
             return el('th', { text: t });
           })
         )));
@@ -2832,7 +2832,7 @@
           var vlanIdx = vlanIndexByLabel(r.iface);
           var actionCell = el('td');
           if (vlanIdx >= 0) {
-            var mvBtn = button('Verschieben…', 'secondary small', function () { openMoveModal(r, vlanIdx); });
+            var mvBtn = button('Umwandeln…', 'secondary small', function () { openMoveModal(r, vlanIdx); });
             actionCell.appendChild(mvBtn);
           } else {
             actionCell.appendChild(el('span', { class: 'muted', text: '—' }));
@@ -2969,12 +2969,12 @@
 
     // Existing card
     var exCaption = el('span', { class: 'muted source-caption' });
-    var refreshBtn = mkButton('Von OPNsense aktualisieren', { cls: 'secondary' });
+    var refreshBtn = mkButton('Vom TFK Router aktualisieren', { cls: 'secondary' });
     refreshBtn.addEventListener('click', guard(function () {
       return refreshExistingReservations(S.inv.network);
     }));
     var exCard = el('section', { class: 'card source-card' },
-      el('div', { class: 'card-head' }, el('h2', { class: 'card-title', text: 'Statische Leases auf dem OPNsense-Router' })),
+      el('div', { class: 'card-head' }, el('h2', { class: 'card-title', text: 'Aktuelle Reservierungen' })),
       exCaption,
       el('div', { class: 'card-actions' }, refreshBtn)
     );
@@ -2999,7 +2999,7 @@
     content.appendChild(ignoredWrap);
 
     var summarySlot = el('div', { class: 'summary-chips' });
-    var prepareBtn = mkButton('Änderungen prüfen…', { cls: 'primary' });
+    var prepareBtn = mkButton('Stapel prüfen…', { cls: 'primary' });
     prepareBtn.addEventListener('click', guard(function () { return prepareBatch(S.inv.network); }));
     var rowCountEl = el('span', { class: 'muted small' });
     var reviewBar = el('div', { class: 'toolbar between wrap inv-review-bar' },
@@ -3017,7 +3017,7 @@
     STATUS_ORDER.forEach(function (st) {
       statusSelect.appendChild(el('option', { value: st, text: STATUS_META[st].label }));
     });
-    var exportBtn = mkButton('Review exportieren…', { cls: 'secondary' });
+    var exportBtn = mkButton('Prüfung exportieren…', { cls: 'secondary' });
     var controls = el('div', { class: 'toolbar wrap inv-controls' },
       searchInput, statusSelect, exportBtn
     );
@@ -3041,7 +3041,7 @@
     var lastIgnoredKey = null;
 
     function incomingCaption(book) {
-      if (book.loading) return 'Lade…';
+      if (book.loading) return 'Wird geladen…';
       if (book.result && book.result.incoming) {
         var inc = book.result.incoming;
         var label = inc.label || (book.source && book.source.label) || 'CSV';
@@ -3053,8 +3053,8 @@
     }
 
     function existingCaption(book, network) {
-      if (book.loading) return 'Lade…';
-      if (!book.source && S.leases.loading) return 'Lade…';
+      if (book.loading) return 'Wird geladen…';
+      if (!book.source && S.leases.loading) return 'Wird geladen…';
       if (book.result && book.result.existing) {
         var ex = book.result.existing;
         return (ex.label || 'OPNsense') + ' · ' + (ex.count !== null && ex.count !== undefined ? ex.count : 0) + ' Leases';
@@ -3160,7 +3160,7 @@
       if (!entries.length) {
         tableSlot.appendChild(el('div', {
           class: 'empty-state',
-          text: 'CSV öffnen oder einfügen oder aus IServ importieren, um den Abgleich zu starten.'
+          text: 'Lease-CSV öffnen oder einfügen oder aus IServ importieren, um die Prüfung zu starten.'
         }));
       } else if (!visible.length) {
         tableSlot.appendChild(el('div', { class: 'empty-state', text: 'Keine Leases entsprechen diesen Filtern.' }));
@@ -3287,7 +3287,7 @@
       }
       delay = FIREWALL_POLL_MS;
     } else {
-      fw.error = res.error || 'Firewall-Abfrage fehlgeschlagen.';
+      fw.error = res.error || 'TFK-Router-Abfrage fehlgeschlagen.';
       if (fw.backoff && fw.backoff > FIREWALL_POLL_MS) {
         fw.backoff = Math.min(fw.backoff * 2, FIREWALL_BACKOFF_MAX_MS);
       } else {
@@ -3317,7 +3317,7 @@
   }
 
   function mountFirewall(content, headerActions) {
-    var toggleBtn = mkButton('Stream starten', { cls: 'primary' });
+    var toggleBtn = mkButton('Live-Stream starten', { cls: 'primary' });
     toggleBtn.addEventListener('click', guard(function () {
       var fw = S.firewall;
       if (fw.running) {
@@ -3341,8 +3341,8 @@
 
     var actionSelect = el('select', { class: 'input', 'aria-label': 'Aktion filtern' });
     var searchInput = el('input', {
-      class: 'input search', type: 'search', placeholder: 'Suche in geladenen Ereignissen',
-      'aria-label': 'Suche in geladenen Ereignissen', autocomplete: 'off'
+      class: 'input search', type: 'search', placeholder: 'TFK-Router-Ereignisse suchen',
+      'aria-label': 'TFK-Router-Ereignisse suchen', autocomplete: 'off'
     });
     var countEl = el('span', { class: 'muted small' });
     content.appendChild(el('div', { class: 'toolbar wrap' }, actionSelect, searchInput, countEl));
@@ -3373,7 +3373,7 @@
       if (!fw.events.length) {
         tableSlot.appendChild(el('div', {
           class: 'empty-state',
-          text: 'Noch keine Ereignisse. Stream starten, um Ereignisse zu laden.'
+          text: 'Noch keine TFK-Router-Ereignisse.'
         }));
         return;
       }
@@ -3383,7 +3383,7 @@
       }
       var table = el('table', { class: 'data-table firewall-table' });
       table.appendChild(el('thead', null, el('tr', null,
-        ['Zeit', 'Aktion', 'Richtung', 'Schnittstelle', 'Protokoll', 'Quelle', 'Ziel', 'Bezeichnung', 'Zähler'].map(function (t) {
+        ['Zeit', 'Aktion', 'Richtung', 'Schnittstelle', 'Protokoll', 'Quelle', 'Ziel', 'Regel', 'Anzahl'].map(function (t) {
           return el('th', { text: t });
         })
       )));
@@ -3410,7 +3410,7 @@
 
     function sync() {
       var fw = S.firewall;
-      setBtnLabel(toggleBtn, fw.running ? 'Stream stoppen' : 'Stream starten');
+      setBtnLabel(toggleBtn, fw.running ? 'Stream stoppen' : 'Live-Stream starten');
       toggleBtn.classList.toggle('primary', !fw.running);
       toggleBtn.classList.toggle('secondary', fw.running);
       var visible = firewallVisibleEvents();
@@ -3418,7 +3418,7 @@
       var chipCls = fw.running ? (fw.error ? 'warning' : 'success') : 'neutral';
       chipSlot.appendChild(el('span', {
         class: 'chip ' + chipCls,
-        text: 'Firewall-Stream · ' + (fw.running ? 'Live' : 'Gestoppt') + ' · ' + visible.length
+        text: 'TFK-Router-Stream · ' + (fw.running ? 'Live' : 'Gestoppt') + ' · ' + visible.length
       }));
       counterEl.textContent = 'Insgesamt ' + fw.total + ' Ereignisse empfangen';
       setBanner(errorSlot, fw.error, 'danger');
@@ -3440,7 +3440,7 @@
         } else {
           lastActionSig = sig;
           clear(actionSelect);
-          actionSelect.appendChild(el('option', { value: 'all', text: 'Alle Aktionen' }));
+          actionSelect.appendChild(el('option', { value: 'all', text: 'Alle' }));
           actionList.forEach(function (a) {
             actionSelect.appendChild(el('option', { value: a, text: a }));
           });
@@ -3489,6 +3489,9 @@
 
   function openServiceConfirm(service, action) {
     var label = SERVICE_ACTIONS[action] || action;
+    var actionVerb = action === 'restart' ? 'neu starten' : (action === 'stop' ? 'stoppen' : 'starten');
+    var serviceId = service.id || service.name || '';
+    var serviceName = service.description || service.name || serviceId;
     var st = { pending: false, error: '', closed: false };
     var m = openModal({
       title: 'Dienstaktion bestätigen',
@@ -3497,7 +3500,7 @@
     });
     m.body.appendChild(el('p', {
       class: 'confirm-question',
-      text: 'Dienst ' + (service.id || service.name || '') + ' wirklich ' + label + '?'
+      text: 'Dienst ' + serviceId + ' (' + serviceName + ') auf dem TFK Router ' + actionVerb + '?'
     }));
     if (service.description) m.body.appendChild(el('p', { class: 'muted', text: String(service.description) }));
     var errSlot = el('div');
@@ -3582,7 +3585,7 @@
       if (!list) {
         tableSlot.appendChild(el('div', {
           class: 'empty-state',
-          text: sv.loading ? 'Lade…' : 'Keine Dienste vorhanden.'
+          text: sv.loading ? 'Wird geladen…' : 'Keine Dienste vorhanden.'
         }));
         return;
       }
@@ -3613,7 +3616,7 @@
           startBtn.disabled = busy;
           actions.appendChild(startBtn);
         }
-        var restartBtn = button('Neustarten', 'secondary small', function () {
+        var restartBtn = button('Neu starten', 'secondary small', function () {
           openServiceConfirm(s, 'restart');
         });
         restartBtn.disabled = busy;
@@ -3622,9 +3625,9 @@
         var stopBtn = button('Stoppen', 'danger small', function () {
           if (stopBlocked) return;
           openServiceConfirm(s, 'stop');
-        }, stopBlocked ? 'Stoppen ist für diesen Dienst blockiert.' : null);
+        }, stopBlocked ? 'Gesperrter oder zentraler Dienst: Stoppen ist gesperrt. Neu starten verwenden.' : null);
         stopBtn.disabled = busy || stopBlocked;
-        if (stopBlocked) stopBtn.title = 'Stoppen ist für diesen Dienst blockiert.';
+        if (stopBlocked) stopBtn.title = 'Gesperrter oder zentraler Dienst: Stoppen ist gesperrt. Neu starten verwenden.';
         actions.appendChild(stopBtn);
         tbody.appendChild(el('tr', null,
           el('td', null,
@@ -3805,10 +3808,10 @@
     severitySelect.value = sl0.severity || '';
     var searchInput = el('input', {
       class: 'input search', type: 'search', id: 'syslog-search',
-      'aria-label': 'Suche im Systemlog', autocomplete: 'off'
+      'aria-label': 'Suchbegriff', autocomplete: 'off'
     });
     searchInput.value = sl0.search || '';
-    var countSelect = el('select', { class: 'input', id: 'syslog-count', 'aria-label': 'Zeilen pro Seite' });
+    var countSelect = el('select', { class: 'input', id: 'syslog-count', 'aria-label': 'Zeilen' });
     SYSLOG_COUNTS.forEach(function (n) {
       countSelect.appendChild(el('option', { value: String(n), text: String(n) }));
     });
@@ -3818,18 +3821,18 @@
     controlsCard.appendChild(el('div', { class: 'toolbar wrap' },
       el('div', { class: 'control' }, el('label', { for: 'syslog-log', text: 'Log' }), logSelect),
       el('div', { class: 'control' }, el('label', { for: 'syslog-severity', text: 'Schweregrad' }), severitySelect),
-      el('div', { class: 'control grow' }, el('label', { for: 'syslog-search', text: 'Suche' }), searchInput),
+      el('div', { class: 'control grow' }, el('label', { for: 'syslog-search', text: 'Suchbegriff' }), searchInput),
       el('div', { class: 'control' }, el('label', { for: 'syslog-count', text: 'Zeilen' }), countSelect)
     ));
 
     var loadBtn = mkButton('Laden', { cls: 'primary' });
     var refreshBtn = mkButton('Aktualisieren', { cls: 'secondary' });
-    var prevBtn = button('Zurück', 'secondary small', function () {
+    var prevBtn = button('◀ Zurück', 'secondary small', function () {
       var sl = S.syslog;
       if (sl.loading || sl.page <= 1) return;
       fire(loadSyslog(sl.page - 1));
     });
-    var nextBtn = button('Weiter', 'secondary small', function () {
+    var nextBtn = button('Weiter ▶', 'secondary small', function () {
       var sl = S.syslog;
       if (sl.loading || !sl.has_next) return;
       fire(loadSyslog(sl.page + 1));
@@ -3851,7 +3854,7 @@
     content.appendChild(errorSlot);
 
     var matchInfoEl = el('span', { class: 'muted small' });
-    var exportBtn = mkButton('CSV exportieren', { cls: 'secondary' });
+    var exportBtn = mkButton('CSV exportieren…', { cls: 'secondary' });
     content.appendChild(el('div', { class: 'toolbar between wrap' }, matchInfoEl, exportBtn));
     var tableSlot = el('div');
     content.appendChild(tableSlot);
@@ -3986,8 +3989,8 @@
       var local = scansAll(sl.log);
       var ph = local ? 'Geladene Zeilen filtern' : 'Suchbegriff';
       var tt = local
-        ? 'Die Suche in diesem Log auf dem OPNsense-Router dauert zu lange, daher wird nur die geladene Seite gefiltert.'
-        : 'Wird beim Laden des Logs auf dem OPNsense-Router gesucht.';
+        ? 'Die Suche in diesem Log auf dem TFK Router dauert zu lange, daher wird nur die geladene Seite gefiltert.'
+        : 'Wird beim Laden des Logs auf dem TFK Router gesucht.';
       if (searchInput.placeholder !== ph) searchInput.placeholder = ph;
       if (searchInput.title !== tt) searchInput.title = tt;
       autoCheck.checked = !!sl.auto;
@@ -3998,7 +4001,7 @@
       nextBtn.disabled = !!sl.loading || !sl.has_next;
       probeSpan.textContent = sl.probing ? 'Zugriff wird geprüft…' : '';
       if (sl.loading) {
-        statusSpan.textContent = 'Lade…';
+        statusSpan.textContent = 'Wird geladen…';
       } else if (sl.total !== null) {
         statusSpan.textContent = 'Seite ' + sl.page + ' von ' + sl.page_count + ' · ' + sl.total + ' Einträge';
       } else {
@@ -4018,7 +4021,7 @@
       if (!visible.length) {
         tableSlot.appendChild(el('div', {
           class: 'empty-state',
-          text: sl.loading && !(sl.rows || []).length ? 'Lade…' : 'Keine Einträge.'
+          text: sl.loading && !(sl.rows || []).length ? 'Wird geladen…' : 'Keine Logeinträge geladen.'
         }));
       } else {
         var table = el('table', { class: 'data-table syslog-table' });
@@ -4127,7 +4130,7 @@
     if (!d) {
       slot.appendChild(el('div', {
         class: 'empty-state',
-        text: act.loading ? 'Lade…' : 'Noch keine Analyse geladen.'
+        text: act.loading ? 'Wird geladen…' : 'Noch keine Analyse geladen.'
       }));
       return;
     }
@@ -4137,11 +4140,11 @@
     var inactive = d.inactive_static !== null && d.inactive_static !== undefined ? Number(d.inactive_static) : 0;
     slot.appendChild(el('p', {
       class: 'analysis-line',
-      text: inactive + ' statische Geräte ohne beobachtete Firewall-Aktivität'
+      text: inactive + ' statische Geräte ohne beobachtete TFK-Router-Aktivität'
     }));
 
     var segs = Array.isArray(d.segments) ? d.segments : [];
-    var segDetails = el('details', { class: 'analysis-details' }, el('summary', { text: 'Segmentstatus' }));
+    var segDetails = el('details', { class: 'analysis-details' }, el('summary', { text: 'Zustand der Segmente' }));
     var segBody = el('div', { class: 'details-body' });
     if (!segs.length) {
       segBody.appendChild(el('div', { class: 'muted', text: 'Keine Segmente vorhanden.' }));
@@ -4152,7 +4155,7 @@
           text: (seg.label || '') + ' · ' +
             (seg.active !== null && seg.active !== undefined ? seg.active : 0) + ' von ' +
             (seg.known !== null && seg.known !== undefined ? seg.known : 0) + ' aktiv · ' +
-            (seg.blocks !== null && seg.blocks !== undefined ? seg.blocks : 0) + ' Sperren · durchschnittliches Risiko ' +
+            (seg.blocks !== null && seg.blocks !== undefined ? seg.blocks : 0) + ' Blockierungen · durchschnittliches Risiko ' +
             (seg.avg_risk !== null && seg.avg_risk !== undefined ? seg.avg_risk : 0)
         }));
       });
@@ -4184,13 +4187,13 @@
         var conf = CONFIDENCE_LABELS[confKey] || confKey;
         detail.appendChild(el('div', {
           class: 'analysis-line',
-          text: (dev.segment_label || '') + ' · ' + (dev.mac || '') + ' · Identitätsvertrauen ' + conf
+          text: (dev.segment_label || '') + ' · ' + (dev.mac || '') + ' · Identitätssicherheit ' + conf
         }));
         var passN = dev.pass !== null && dev.pass !== undefined ? dev.pass : 0;
         var blockN = dev.block !== null && dev.block !== undefined ? dev.block : 0;
         detail.appendChild(el('div', {
           class: 'analysis-line',
-          text: passN + ' zugelassen · ' + blockN + ' blockiert · zuletzt gesehen ' + (dev.last || '—')
+          text: passN + ' erlaubt · ' + blockN + ' blockiert · zuletzt gesehen ' + (dev.last || '—')
         }));
         var dests = Array.isArray(dev.destinations) ? dev.destinations : [];
         var destDetails = el('details', { class: 'analysis-details nested' }, el('summary', { text: 'Blockierte Ziele' }));
@@ -4210,7 +4213,7 @@
         detail.appendChild(destDetails);
         detail.appendChild(el('div', {
           class: 'analysis-line',
-          text: blockN + ' Sperren × 6 Punkte'
+          text: 'TFK-Router-Nachweis: ' + blockN + ' Blockierungen × 6 Punkte'
         }));
         row.appendChild(detail);
         devBody.appendChild(row);
@@ -4229,7 +4232,7 @@
         unkBody.appendChild(el('div', {
           class: 'analysis-line',
           text: (u.ip !== null && u.ip !== undefined ? u.ip : '') + ' · ' +
-            (u.pass !== null && u.pass !== undefined ? u.pass : 0) + ' zugelassen · ' +
+            (u.pass !== null && u.pass !== undefined ? u.pass : 0) + ' erlaubt · ' +
             (u.block !== null && u.block !== undefined ? u.block : 0) + ' blockiert'
         }));
       });
@@ -4264,7 +4267,7 @@
       setBtnState(refreshBtn, false, act.loading);
       setBanner(errorSlot, act.error, 'danger');
       setBanner(warningSlot, act.leaseWarning, 'warning');
-      headExtra.textContent = act.loading ? 'Lade…' : '';
+      headExtra.textContent = act.loading ? 'Wird geladen…' : '';
       renderAnalysisBody(analysisSlot);
       poolsCard.sync();
     }
@@ -4310,7 +4313,7 @@
   }
 
   function mountHistory(content, headerActions) {
-    var reloadBtn = mkButton('Neu laden', { cls: 'secondary' });
+    var reloadBtn = mkButton('Verlauf neu laden', { cls: 'secondary' });
     reloadBtn.addEventListener('click', guard(function () { return loadHistory(); }));
     headerActions.appendChild(reloadBtn);
 
@@ -4328,12 +4331,12 @@
       if (entries === null) {
         listSlot.appendChild(el('div', {
           class: 'empty-state',
-          text: h.loading ? 'Lade…' : 'Keine aufgezeichneten Vorgänge.'
+          text: h.loading ? 'Wird geladen…' : 'Keine aufgezeichneten Durchläufe.'
         }));
         return;
       }
       if (!entries.length) {
-        listSlot.appendChild(el('div', { class: 'empty-state', text: 'Keine aufgezeichneten Vorgänge.' }));
+        listSlot.appendChild(el('div', { class: 'empty-state', text: 'Keine aufgezeichneten Durchläufe.' }));
         return;
       }
       entries.forEach(function (entry, idx) {
@@ -4344,11 +4347,11 @@
             ' · ' + (entry && entry.user !== null && entry.user !== undefined ? String(entry.user) : '')
         }));
         var body = el('div', { class: 'history-body' });
-        var expBtn = button('Protokoll exportieren…', 'secondary small', function () {
+        var expBtn = button('Durchlauf-Log exportieren…', 'secondary small', function () {
           var ts = entry && entry.timestamp !== null && entry.timestamp !== undefined ? String(entry.timestamp) : '';
           var text = entry && entry.text !== null && entry.text !== undefined ? String(entry.text) : '';
           downloadFile('run-log.txt', ts + '\n' + text + '\n', 'text/plain;charset=utf-8');
-          toast('Protokoll exportiert.', 'success');
+          toast('Durchlauf-Log exportiert.', 'success');
         });
         body.appendChild(expBtn);
         body.appendChild(el('pre', {
@@ -4406,7 +4409,7 @@
   }
 
   function mountUpdates(content, headerActions) {
-    var refreshBtn = mkButton('Aktualisieren', { cls: 'secondary' });
+    var refreshBtn = mkButton('Neu laden', { cls: 'secondary' });
     refreshBtn.addEventListener('click', guard(function () { return loadUpdates(); }));
     headerActions.appendChild(refreshBtn);
 
@@ -4416,7 +4419,7 @@
     content.appendChild(summarySlot);
 
     var tabPkg = el('button', { type: 'button', class: 'tab', text: 'Pakete', 'aria-pressed': 'true' });
-    var tabCfg = el('button', { type: 'button', class: 'tab', text: 'Konfiguration', 'aria-pressed': 'false' });
+    var tabCfg = el('button', { type: 'button', class: 'tab', text: 'Konfigurationsänderungen', 'aria-pressed': 'false' });
     tabPkg.addEventListener('click', function () { S.updates.tab = 'packages'; sync(); });
     tabCfg.addEventListener('click', function () { S.updates.tab = 'config'; sync(); });
     content.appendChild(el('div', { class: 'tabs' }, tabPkg, tabCfg));
@@ -4438,11 +4441,7 @@
       if (!up.data) {
         summarySlot.appendChild(el('div', {
           class: 'empty-state',
-          text: up.loading ? 'Lade…' : 'Keine Update-Daten geladen.'
-        }));
-        tableSlot.appendChild(el('div', {
-          class: 'empty-state',
-          text: up.tab === 'config' ? 'Keine Konfigurationsänderungen gefunden.' : 'Keine Paketänderungen gefunden.'
+          text: up.loading ? 'Wird geladen…' : 'Nichts aufgezeichnet.'
         }));
         return;
       }
@@ -4473,13 +4472,13 @@
       if (up.tab === 'config') {
         var cfgRows = d.config || [];
         if (!cfgRows.length) {
-          tableSlot.appendChild(el('div', { class: 'empty-state', text: 'Keine Konfigurationsänderungen gefunden.' }));
+          tableSlot.appendChild(el('div', { class: 'empty-state', text: 'Nichts aufgezeichnet.' }));
         } else {
           var ctab = el('table', { class: 'data-table' });
           ctab.appendChild(el('thead', null, el('tr', null,
             el('th', { text: 'Zeit' }),
             el('th', { text: 'Benutzer' }),
-            el('th', { text: 'Änderung' })
+            el('th', { text: 'Beschreibung' })
           )));
           var ctb = el('tbody');
           cfgRows.forEach(function (row) {
@@ -4497,11 +4496,11 @@
       } else {
         var pkgRows = d.changes || [];
         if (!pkgRows.length) {
-          tableSlot.appendChild(el('div', { class: 'empty-state', text: 'Keine Paketänderungen gefunden.' }));
+          tableSlot.appendChild(el('div', { class: 'empty-state', text: 'Nichts aufgezeichnet.' }));
         } else {
           var ptab = el('table', { class: 'data-table' });
           ptab.appendChild(el('thead', null, el('tr', null,
-            ['Zeit', 'Paket', 'Änderung', 'Von', 'Nach'].map(function (t) { return el('th', { text: t }); })
+            ['Zeit', 'Paket', 'Änderung', 'Von', 'Auf'].map(function (t) { return el('th', { text: t }); })
           )));
           var ptb = el('tbody');
           pkgRows.forEach(function (row) {

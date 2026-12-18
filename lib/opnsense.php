@@ -1090,11 +1090,11 @@ final class OpnClient
                 if ($events) {
                     return $events;
                 }
-                throw new OpnError('Firewall-Verbindung unterbrochen.');
+                throw new OpnError('TFK-Router-Verbindung unterbrochen.');
             }
             $events = mon_firewall_parse_stream($body);
             if ($errno === 0 && !$events && $totalTime < 1.0) {
-                throw new OpnError('Firewall-Stream von der Appliance beendet.');
+                throw new OpnError('TFK-Router-Stream von der Appliance beendet.');
             }
             return $events;
         }
