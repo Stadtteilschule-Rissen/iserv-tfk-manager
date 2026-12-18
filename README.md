@@ -11,7 +11,7 @@ zusätzlich über eine Remote-API als Remote-Ausführer nutzen.
 
 - **Inventarabgleich:** Inventarliste als CSV (Name; MAC; IP) oder direkt aus dem
   IServ-Gerätebestand mit den statischen Reservierungen auf dem TFK Router vergleichen, Unterschiede prüfen
-  (Neu, Konflikt, Doppelt, Nur vorhanden, Unverändert) und gesammelt anwenden – mit Probelauf.
+  (Neu, Konflikt, Doppelt, Nur in TFK, Unverändert) und gesammelt anwenden – mit Probelauf.
   Leases, die nur auf dem TFK Router liegen, können dabei auch in den IServ-Gerätebestand
   übernommen werden.
   Jeder Vorgang wird einzeln protokolliert, ein Abbruch stoppt zwischen den Vorgängen.

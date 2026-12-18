@@ -27,7 +27,7 @@
     added: { label: 'Neu', cls: 'success' },
     conflict: { label: 'Konflikt', cls: 'warning' },
     duplicate: { label: 'Doppelt', cls: 'neutral' },
-    missing: { label: 'Nur vorhanden', cls: 'danger' },
+    missing: { label: 'Nur in TFK', cls: 'danger' },
     same: { label: 'Unverändert', cls: 'muted' }
   };
   var STATUS_ORDER = ['added', 'conflict', 'duplicate', 'missing', 'same'];
