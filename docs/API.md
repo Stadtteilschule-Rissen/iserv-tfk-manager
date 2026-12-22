@@ -102,6 +102,23 @@ Login screen while `saved: true` (e.g. after *Trennen*): offer a button
 „Mit gespeicherten Zugangsdaten verbinden“ that calls `POST api/opnsense/connect` with
 `{"force": true}`. The password form is always available.
 
+### Networks and router certificate
+
+`config` in `session` and `leases/refresh` also carries:
+
+- `vlans[].available` (`false`: this router has no such network; the position stays the same) and
+  `vlans[].source`: `detected`, `ambiguous`, `chosen`, `configured`, or `default` (not recognised yet:
+  readable, but writes are refused).
+- `networks_auto`, `interfaces` (`[{"iface","name","cidrs"}]`) for the manual assignment.
+- `cert_changed`: `null` or `{"fingerprint","at"}`.
+
+`POST api/networks/save` body `{"ifaces":["lan","opt4",""]}` (`""` = not present) or `{"ifaces":null}`
+for automatic; `POST api/router/trust` body `{"fingerprint":"..."}`. Both return `config` and are
+browser-only.
+
+`network` in `inventory/compare`, `batch/prepare` and `leases/move/*` is the position in
+`config.vlans`. Clients should also send `iface`; the server refuses the request if it does not match.
+
 ## Leases and pools
 
 Shapes used across endpoints:

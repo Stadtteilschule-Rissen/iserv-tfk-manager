@@ -6,10 +6,10 @@ type		string
 default		
 TfkmanagerVlans:
 name		Verwaltete VLANs
-description	Verwaltete VLANs je Eintrag Label|Schnittstelle|Aliase (Komma-getrennt), z. B. Grünes Netz|lan|lan,Gruen
+description	Leer lassen: Grünes Netz, BYOD und Peripherie werden auf dem TFK Router am Namen erkannt. Nur für Sonderfälle je Eintrag Label|Schnittstelle|Aliase (Komma-getrennt), z. B. Grünes Netz|lan|lan,Gruen
 group		Modul: TFK Manager
 type		array
-default		("Grünes Netz|lan|lan,Gruen" "BYOD|opt4|opt4,WLANBYOD" "Peripherie|opt10|opt10,Peripherie")
+default		()
 TfkmanagerAllowedGroups:
 name		Berechtigte Gruppen
 description	IServ-Gruppenkonten oder Gruppennamen, die die Seite nutzen dürfen (Standard: Admins und Domain Admins)
@@ -29,8 +29,14 @@ group		Modul: TFK Manager
 type		array
 default		()
 TfkmanagerRemoteEnabled:
-name		Remote-API für die iPad-App
-description	Remote-Ausführung für die iPad-App erlauben (1 = ja, 0 = nein). Bei 1 können berechtigte IServ-Benutzer Geräte koppeln; die Remote-API ist sonst gesperrt.
+name		Remote-API für iOS- und Desktop-App
+description	Remote-Ausführung für die iOS- und die Desktop-App erlauben (1 = ja, 0 = nein). Bei 1 können berechtigte IServ-Benutzer Geräte koppeln; die Remote-API ist sonst gesperrt.
+group		Modul: TFK Manager
+type		string
+default		0
+TfkmanagerPinRouter:
+name		Geändertes Router-Zertifikat blockieren
+description	1 = Verbindung stoppen, wenn sich das Zertifikat des TFK Routers ändert, bis ein Admin es bestätigt. 0 = nur warnen (Standard).
 group		Modul: TFK Manager
 type		string
 default		0

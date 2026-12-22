@@ -424,7 +424,10 @@ Body `{}`, Bearer-Access-Token. Antwort (HTTP 200):
   `opnsense.saved` sagt, ob verschlüsselte Zugangsdaten für diesen IServ-Benutzer existieren
   (gemeinsam mit der Web-Oberfläche); `opnsense.disconnected` ist nach „Trennen“ in der
   Geräte-Session `true`.
-- Die Konfiguration (`config.opnsense_url`, `config.vlans`) entspricht der Web-Oberfläche.
+- Die Konfiguration (`config`) entspricht der Web-Oberfläche, siehe „Networks and router certificate“ in
+  [`docs/API.md`](API.md). `network` ist immer die Position in `config.vlans`, nicht eine feste Nummer
+  der App; Apps senden zusätzlich `iface` aus demselben Eintrag, damit eine abweichende Zuordnung
+  abgelehnt wird. Netze mit `available: false` gibt es auf diesem TFK Router nicht.
 
 ### OPNsense-Operationen
 
