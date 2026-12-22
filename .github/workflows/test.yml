@@ -10,5 +10,5 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           apt-get update -q
-          apt-get install -qy --no-install-recommends php-cli php-curl php-pgsql php-xml
+          apt-get install -qy --no-install-recommends php-cli php-curl php-pgsql php-xml openssl
       - run: php -d zend.assertions=1 -d assert.exception=1 test.php
