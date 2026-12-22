@@ -2340,6 +2340,20 @@
     return body;
   }
 
+  /** Network of a static lease in the last loaded list, the given one first; -1 = not managed here. */
+  function leaseNetwork(lease, preferred) {
+    var managed = (S.leases.snapshot && S.leases.snapshot.managed) || [];
+    var has = function (i) {
+      return vlanAvailable(vlans()[i]) && (managed[i] || []).some(function (r) {
+        return r.ip === lease.ip && r.mac === lease.mac && String(r.name || '') === String(lease.name || '');
+      });
+    };
+    if (has(preferred)) return preferred;
+    for (var i = 0; i < managed.length; i++) { if (has(i)) return i; }
+    return -1;
+  }
+
+  /** opts.draft restores entered values; opts.back runs after closing (return to a conflict). */
   function openLeaseModal(opts) {
     opts = opts || {};
     var mode = opts.mode === 'edit' ? 'edit' : (opts.mode === 'create' ? 'create' : 'move');
@@ -2358,6 +2372,7 @@
       update_mac: true,
       original: mode === 'edit' ? { name: rowName, ip: rowIp, mac: rowMac } : null
     };
+    if (opts.draft) draft = opts.draft;
     var titles = {
       move: 'Dynamisches Lease in statisch umwandeln',
       create: 'Neues statisches Lease anlegen',
@@ -2375,10 +2390,22 @@
         st.closed = true;
         if (st.debounceTimer) { clearTimeout(st.debounceTimer); st.debounceTimer = null; }
         st.reviewSeq++;
+        if (st.handoff) return;
+        if (opts.back) { setTimeout(opts.back, 0); return; }
         if (st.cancelToast) toast((mode === 'move' ? 'Umwandeln' : 'Bearbeiten') + ' abgebrochen.', 'info');
       }
     });
     st.modal = m;
+
+    /** Change the lease in the way, then come back here with everything entered so far. */
+    function resolveConflict(open, lease, owner) {
+      if (st.applying) return;
+      st.handoff = true;
+      closeModal(true);
+      open(owner, { name: String(lease.name || ''), ip: String(lease.ip), mac: String(lease.mac) }, function () {
+        openLeaseModal({ mode: mode, network: network, lease: row, draft: draft, back: opts.back });
+      });
+    }
 
     var errorSlot = el('div');
     var nameInput = el('input', { class: 'input full', type: 'text', id: 'move-name', autocomplete: 'off', spellcheck: 'false' });
@@ -2512,10 +2539,20 @@
         ].forEach(function (pair) {
           var lease = r[pair[0]];
           if (lease) {
-            reviewSlot.appendChild(el('div', {
-              class: 'conflict-line',
-              text: pair[1] + ': ' + leaseLabel(lease) + ' · ' + leaseIp(lease) + ' · ' + leaseMac(lease)
+            var owner = leaseNetwork(lease, network);
+            var line = el('div', { class: 'conflict-line' }, el('span', {
+              text: pair[1] + ': ' + leaseLabel(lease) + ' · ' + leaseIp(lease) + ' · ' + leaseMac(lease) +
+                (owner !== -1 && owner !== network ? ' · ' + vlans()[owner].label : '')
             }));
+            if (owner !== -1) {
+              var editBtn = button('Bearbeiten', 'secondary small', function () {
+                resolveConflict(function (n, l, back) { openLeaseModal({ mode: 'edit', network: n, lease: l, back: back }); }, lease, owner);
+              });
+              var delBtn = button('Löschen', 'danger small', function () { resolveConflict(openDeleteLeaseModal, lease, owner); });
+              editBtn.disabled = delBtn.disabled = st.applying;
+              line.append(editBtn, delBtn);
+            }
+            reviewSlot.appendChild(line);
           }
         });
         if (r.free_ip || r.free_name) {
@@ -2624,13 +2661,16 @@
     openLeaseModal({ mode: 'move', network: network, lease: row });
   }
 
-  function openDeleteLeaseModal(network, lease) {
+  function openDeleteLeaseModal(network, lease, back) {
     var vl = vlans()[network] || { label: 'VLAN ' + (network + 1) };
     var st = { applying: false, error: '', closed: false };
     var m = openModal({
       title: 'Statisches Lease löschen · ' + vl.label,
       canClose: function () { return !st.applying; },
-      onClose: function () { st.closed = true; }
+      onClose: function () {
+        st.closed = true;
+        if (back) setTimeout(back, 0);
+      }
     });
     var errorSlot = el('div');
     var cancelBtn = button('Abbrechen', 'secondary', function () { if (!st.applying) closeModal(); });

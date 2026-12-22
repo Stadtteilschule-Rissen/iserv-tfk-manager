@@ -1172,6 +1172,35 @@ function leases_test_static_edit_and_iserv_choice(): void
     assert(leases_op_description($ops[0]) === 'In IServ anlegen Tablet · 10.7.1.7 · 02:11:22:33:44:55');
 }
 
+/** Cases shared with the desktop and iOS apps. */
+function leases_test_shared_edit_cases(): void
+{
+    $row = static fn(array $r): array => ['name' => $r[0], 'ip' => $r[1], 'mac' => $r[2]];
+    $vlans = [];
+    foreach (['lan', 'opt4', 'opt10'] as $iface) {
+        $vlans[] = ['label' => $iface, 'iface' => $iface, 'aliases' => []];
+    }
+    foreach (json_decode((string)file_get_contents(__DIR__ . '/fixtures/lease_edit.json'), true) as $case) {
+        $snapshot = [
+            'managed' => array_map(static fn(array $rows): array => array_map($row, $rows), $case['managed']),
+            'other' => array_map($row, $case['other']),
+        ];
+        $draft = $row($case['draft']) + ['network' => $case['network'], 'update_ip' => true, 'update_mac' => true];
+        $action = $case['action'] === 'edit' ? 'update' : $case['action'];
+        $plan = leases_move_prepare($draft, $action, $snapshot, $vlans, $case['original'] === null ? null : $row($case['original']));
+        assert($plan['ok'] === ($case['body'] !== null), $case['name'] . ': ' . $plan['error']);
+        if ($plan['ok']) {
+            foreach (['mac', 'oldmac'] as $key) {
+                if (isset($plan['body'][$key])) {
+                    $plan['body'][$key] = leases_body_mac($plan['body'][$key]);
+                }
+            }
+            unset($plan['body']['if']);
+            assert($plan['path'] === $case['path'] && $plan['body'] == $case['body'], $case['name']);
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Run all
 // ---------------------------------------------------------------------------
@@ -1189,3 +1218,4 @@ leases_test_pool_usage();
 leases_test_pool_state_and_update();
 leases_test_pool_save_ranges();
 leases_test_static_edit_and_iserv_choice();
+leases_test_shared_edit_cases();
