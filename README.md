@@ -47,14 +47,14 @@ zusätzlich über eine Remote-API als Remote-Ausführer nutzen.
 - Anmeldung per IServ-OAuth als vertrauenswürdiger Client `tfkmanager` (im IServ eingeloggt =
   keine zusätzliche Abfrage). Client-Datei: `/var/lib/iserv/auth/clients/tfkmanager.json`,
   Zugangsdaten: `/var/lib/iserv/auth/credentials/tfkmanager.php`.
-- Nutzt die IServ-Datenbank nur lesend per Peer-Authentifizierung über den Socket als
+- Nutzt die IServ-Datenbank per Peer-Authentifizierung über den Socket als
   Systembenutzer `tfkmanager` und nur mit Spaltenrechten:
   `idm_user`, `idm_group`, `idm_role`, `idm_user_group`, `idm_user_role` für die
   Berechtigungsprüfung, `hosts` für den Gerätebestand.
 - Konfiguration und Geheimnisse kommen über systemd-Credentials: OAuth-Client (`oauth`),
-  `/etc/tfkmanager/trust.php` (`trust`) und `/etc/tfkmanager/secret.key` (`secret`).
+  und `/etc/tfkmanager/secret.key` (`secret`).
 - `/var/lib/iserv-tfk-manager` (Modus 0700, `StateDirectory=iserv-tfk-manager`) enthält
-  `pools.json`, `usage.csv`, `history.jsonl`, `credentials/<uid>.json` sowie `devices/`,
+  `pools.json`, `usage.csv`, `history.jsonl`, `networks.json`, `router-cert.json`, `credentials/<uid>.json` sowie `devices/`,
   `pairing/` (Token- und Kopplungscode-Hashes), `device-locks/` (Sperrdateien) und `batches/`
   (vorbereitete/laufende Stapel, gehashte Scope-Dateien, 24 h TTL; Dateien Modus 0600).
 - Die Remote-API liegt unter `https://<iserv>/tfk-manager/remote-api/v1/`, die Kopplungsseite
@@ -99,15 +99,31 @@ Die Einstellungen werden von `iservchk` in die nicht-geheime Datei `/etc/tfkmana
 | Einstellung | Schlüssel in `config.php` | Bedeutung | Standard |
 |---|---|---|---|
 | `TfkmanagerOpnsenseUrl` | `opnsense_url` | OPNsense-Adresse, z. B. `https://tfk-router.schule.de` (Port 81 wird ergänzt, wenn keiner angegeben ist) | leer |
-| `TfkmanagerVlans` | `vlans` | Verwaltete VLANs je Eintrag `Label\|Schnittstelle\|Aliase` (Komma-getrennt) | Grünes Netz\|lan\|lan,Gruen; BYOD\|opt4\|opt4,WLANBYOD; Peripherie\|opt10\|opt10,Peripherie |
+| `TfkmanagerVlans` | `vlans` | Nur für Sonderfälle: Netze fest eintragen, je Eintrag `Label\|Schnittstelle\|Aliase` (Komma-getrennt). Leer = automatische Erkennung am Namen (siehe [Netze](#netze)) | leer |
 | `TfkmanagerAllowedGroups` | `allowed_groups` | IServ-Gruppenkonten oder Gruppennamen, die die Seite nutzen dürfen | `admins`, `domain.admins` (Admins und Domain Admins) |
 | `TfkmanagerAllowedRoles` | `allowed_roles` | zusätzliche IServ-Rollen, die die Seite nutzen dürfen (optional) | leer |
 | `TfkmanagerMenuGroups` | – | Navigationseintrag sichtbar für (Gruppenkonto oder Name); leer = unter Verwaltung > Navigation pflegen, sonst bei jedem `iservchk` überschreiben | leer |
-| `TfkmanagerRemoteEnabled` | `remote_enabled` | Remote-API für die iPad-App erlauben (`1` = an, `0` = aus) | `0` |
+| `TfkmanagerRemoteEnabled` | `remote_enabled` | Remote-API für iOS- und Desktop-App erlauben (`1` = an, `0` = aus) | `0` |
+| `TfkmanagerPinRouter` | `pin_router` | `1` = Verbindung stoppen, wenn sich das Zertifikat des TFK Routers ändert, bis ein Admin es bestätigt; `0` = nur warnen | `0` |
 
 `base_url`, `iserv_url` und `db_user` (`tfkmanager`) ergänzt der Generator automatisch;
 `TfkmanagerRemoteEnabled` wird als boolesches `remote_enabled` geschrieben (`1`/`true`/`yes`/`on`
 = `true`, `0`/`false`/`no`/`off` = `false`).
+
+### Netze
+
+Grünes Netz, BYOD und Peripherie heißen auf jedem TFK Router gleich, liegen aber je nach Schule auf
+unterschiedlichen Schnittstellen (`lan`, `opt4`, …). Das Paket liest die Schnittstellen deshalb nach
+der Anmeldung vom TFK Router und ordnet sie am Namen zu. Quellen sind die Lease-Schnittstelle
+(Name je Schnittstelle), die Schnittstellenliste und zuletzt die dynamischen Leases (Netzname und
+Adressbereich).
+
+- Fehlt ein Netz, wird es ausgeblendet.
+- Passen mehrere Schnittstellen zu einem Netz oder ist die Liste nicht lesbar, fragt die
+  Web-Oberfläche unter „Aktuelle Leases“ nach der Zuordnung. Ohne erkannte oder bestätigte Zuordnung
+  sind Änderungen gesperrt.
+- Der früher ausgelieferte Standardwert von `TfkmanagerVlans` zählt als leer; bestehende
+  Installationen wechseln also von selbst zur automatischen Erkennung.
 
 ## Remote-API für die iPad-App
 
@@ -243,11 +259,6 @@ HTTP, Host exakt `127.0.0.1`, Pfad exakt `/pair`, ohne Query/Fragment/Userinfo) 
 ## Dateien und Schlüssel
 
 - `/etc/tfkmanager/config.php` – von `iservchk` erzeugt, nicht von Hand bearbeiten.
-- `/etc/tfkmanager/trust.php` – optionales CA-Zertifikat (PEM) für die OPNsense-Appliance,
-  Modus 0600 root:root. Wird bei der Installation aus `/usr/share/iserv-tfk-manager/trust.example.php`
-  angelegt und bei Upgrades nie überschrieben. Format:
-  `<?php return ['ca_file' => '/pfad/zum/ca.pem'];` – leer (`''`) bedeutet Systemvertrauen.
-  Nach Änderung: `systemctl restart iserv-tfk-manager`.
 - `/etc/tfkmanager/secret.key` – Schlüssel zur Verschlüsselung der gespeicherten
   OPNsense-Zugangsdaten, Modus 0600 root:root, wird bei der Installation einmalig aus 32
   Zufallsbytes erzeugt und bei Upgrades beibehalten. Nicht verlieren oder austauschen, sonst
@@ -256,7 +267,7 @@ HTTP, Host exakt `127.0.0.1`, Pfad exakt `/pair`, ohne Query/Fragment/Userinfo) 
   `history.jsonl`, verschlüsselte Zugangsdaten unter `credentials/<uid>.json`, gekoppelte
   Geräte unter `devices/` und Kopplungscodes unter `pairing/`; Token- und Code-Hashes,
   Dateien Modus 0600).
-- `/usr/share/iserv-tfk-manager/` – Anwendungsdateien, darunter `trust.example.php`.
+- `/usr/share/iserv-tfk-manager/` – Anwendungsdateien.
 
 Beim Entfernen des Pakets werden OAuth-Client und Navigationseintrag aufgeräumt; erst beim
 Purge verschwinden `/etc/tfkmanager`, `/var/lib/iserv-tfk-manager`, die OAuth-Zugangsdaten und
@@ -269,11 +280,15 @@ der Systembenutzer.
   Mitglieder der in `TfkmanagerAllowedRoles` genannten Rollen.
 - Keine Cloud: der Browser spricht nur mit dem IServ, der Dienst nur mit IServ-Datenbank und
   TFK Router.
-- Die IServ-Datenbank wird ausschließlich lesend und nur über die genannten Spalten gelesen.
+- Aus der IServ-Datenbank werden nur die genannten Spalten gelesen. Geschrieben wird nur an einer
+  Stelle: „In IServ anlegen“ fügt ausgewählte Geräte mit Name, IP und MAC in den Gerätebestand
+  (`hosts`) ein.
 - OPNsense-Zugangsdaten werden pro IServ-Benutzer verschlüsselt lokal gespeichert; „Trennen“
   beendet nur die Sitzung, „Gespeicherte Zugangsdaten löschen“ entfernt die gespeicherten Daten.
-- OPNsense-Verbindungen akzeptieren selbstsignierte und abgelaufene TLS-Zertifikate
-  (die Prüfung ist für die OPNsense-Verbindung deaktiviert).
+- TFK Router verwenden abgelaufene, selbstsignierte Zertifikate; eine übliche Prüfung ist deshalb
+  nicht möglich. Das Paket merkt sich stattdessen den Schlüssel des Routers bei der ersten Verbindung
+  und meldet jede Änderung. Mit `TfkmanagerPinRouter` = `1` wird die Verbindung dann gestoppt, bevor
+  Zugangsdaten gesendet werden.
 - Schreibvorgänge werden vorher geprüft und nie automatisch wiederholt; Änderungen erscheinen
   im Verlauf.
 - Der Dienst läuft mit `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`

@@ -246,16 +246,12 @@ function remote_handle(string $method, string $sub, array $cfg, string $iserv, s
 
         remote_begin_device_session($device);
         if ($route === 'session') {
-            $vlans = tfk_vlans($cfg);
             remote_respond([
                 'ok' => true,
                 'version' => TFK_VERSION,
                 'iserv_user' => (string)$device['iserv_user'],
                 'remote_enabled' => true,
-                'config' => [
-                    'opnsense_url' => (string)($cfg['opnsense_url'] ?? ''),
-                    'vlans' => array_map(static fn(array $v): array => ['label' => $v['label'], 'iface' => $v['iface'], 'aliases' => $v['aliases']], $vlans),
-                ],
+                'config' => api_config_payload($cfg),
                 'opnsense' => api_opn_state($cfg, (int)$device['iserv_uid']),
             ]);
         }

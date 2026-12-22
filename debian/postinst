@@ -8,10 +8,7 @@ if [ "$1" = configure ]; then
 
     # /etc/tfkmanager stays traversable: config.php (0644) is read by the service user.
     install -d -m 0755 -o root -g root /etc/tfkmanager
-    # Never overwrite an existing trust file or key on upgrade.
-    if [ ! -e /etc/tfkmanager/trust.php ]; then
-        install -m 0600 -o root -g root /usr/share/iserv-tfk-manager/trust.example.php /etc/tfkmanager/trust.php
-    fi
+    # Never overwrite an existing key on upgrade.
     if [ ! -s /etc/tfkmanager/secret.key ]; then
         (umask 077; head -c 32 /dev/urandom | base64 > /etc/tfkmanager/secret.key)
         chown root:root /etc/tfkmanager/secret.key

@@ -56,6 +56,24 @@ function state_write_json(string $name, array $data): void
     @chmod($file, 0600);
 }
 
+/** Run $fn while holding an exclusive lock, for read-change-write of one state file. */
+function state_with_lock(string $name, callable $fn): mixed
+{
+    tfk_ensure_dir(tfk_state_dir(), 0700);
+    $fh = @fopen(state_path('.' . $name . '.lock'), 'c');
+    if ($fh === false) {
+        throw new RuntimeException('Zustand konnte nicht gesperrt werden.');
+    }
+    try {
+        if (!flock($fh, LOCK_EX)) {
+            throw new RuntimeException('Zustand konnte nicht gesperrt werden.');
+        }
+        return $fn();
+    } finally {
+        fclose($fh);
+    }
+}
+
 /** Append text under an exclusive lock; writes $header first when the file is new/empty. */
 function state_append_file(string $name, string $header, string $text): void
 {

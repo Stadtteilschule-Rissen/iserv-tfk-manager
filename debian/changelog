@@ -1,3 +1,19 @@
+iserv-tfk-manager (1.2.0) stable; urgency=medium
+
+  * Grünes Netz, BYOD und Peripherie werden auf dem TFK Router am Namen
+    erkannt; keine Schnittstellen mehr eintragen. Fehlende Netze werden
+    ausgeblendet, unklare fragt die Web-Oberfläche ab. Solange die Zuordnung
+    nicht erkannt oder bestätigt ist, sind Änderungen gesperrt.
+  * Remote-API: Anfragen mit abweichender Schnittstelle werden abgelehnt.
+  * Geändertes Zertifikat des TFK Routers wird gemeldet; mit der neuen
+    Einstellung TfkmanagerPinRouter wird die Verbindung stattdessen gestoppt.
+    Die wirkungslose Datei /etc/tfkmanager/trust.php entfällt.
+  * Gleichzeitiges Speichern der Adressbereiche und Aktualisieren der Leases
+    überschreibt sich nicht mehr.
+  * Dokumentation: Schreibzugriff auf den IServ-Gerätebestand ergänzt.
+
+ -- Stadtteilschule Rissen <noreply@campus-rissen.de>  Tue, 22 Dec 2026 12:00:00 +0100
+
 iserv-tfk-manager (1.1.10) stable; urgency=medium
 
   * Inventarstatus „Nur vorhanden“ heißt jetzt eindeutig „Nur in TFK“:

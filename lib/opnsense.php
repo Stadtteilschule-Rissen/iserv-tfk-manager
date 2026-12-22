@@ -180,7 +180,7 @@ function opn_parse_snapshot(array $payload, array $vlans): array
             opn_collect_static($leases, $rows, $seen, true, $vlan['label']);
             $found = true;
         }
-        if (!$found && $i < $required) {
+        if (!$found && $i < $required && ($vlan['available'] ?? true) && ($vlan['source'] ?? '') !== 'default') {
             throw new OpnError("Bestand für {$vlan['label']} fehlt in der Antwort.");
         }
         $managed[] = $rows;
@@ -426,6 +426,87 @@ function opn_parse_dhcp_range(string $html): ?array
     }
 }
 
+// ---------------------------------------------------------------- router certificate
+
+const CERT_FILE = 'router-cert.json';
+
+/** ['pin' => base64 sha256 of the public key, 'fingerprint' => sha256 of the certificate] */
+function cert_describe(string $pem): ?array
+{
+    $cert = @openssl_x509_read($pem);
+    $key = $cert === false ? false : openssl_pkey_get_public($cert);
+    $details = $key === false ? false : openssl_pkey_get_details($key);
+    if ($cert === false || $details === false) {
+        return null;
+    }
+    $der = base64_decode((string)preg_replace('/-----[^-]+-----|\s/', '', $details['key']));
+    return [
+        'pin' => base64_encode(hash('sha256', $der, true)),
+        'fingerprint' => (string)openssl_x509_fingerprint($cert, 'sha256'),
+    ];
+}
+
+function cert_state(string $base): array
+{
+    $state = state_read_json(CERT_FILE, []);
+    return is_array($state) && ($state['base'] ?? null) === $base ? $state : ['base' => $base];
+}
+
+function cert_trusted_pin(string $base): ?string
+{
+    $pin = cert_state($base)['trusted']['pin'] ?? null;
+    return is_string($pin) && $pin !== '' ? $pin : null;
+}
+
+/** Trust the first key; record a different one until an admin confirms it or the old one is back. */
+function cert_observe(string $base, string $pem): void
+{
+    $seen = cert_describe($pem);
+    if ($seen === null) {
+        return;
+    }
+    $needs = static function (array $state) use ($seen): bool {
+        if (!isset($state['trusted']['pin'])) {
+            return true;
+        }
+        return $state['trusted']['pin'] === $seen['pin']
+            ? isset($state['changed'])
+            : ($state['changed']['pin'] ?? null) !== $seen['pin'];
+    };
+    if (!$needs(cert_state($base))) {
+        return;
+    }
+    state_with_lock(CERT_FILE, static function () use ($base, $seen, $needs): void {
+        $state = cert_state($base);
+        if (!$needs($state)) {
+            return;
+        }
+        if (!isset($state['trusted']['pin'])) {
+            $state['trusted'] = $seen;
+        } elseif ($state['trusted']['pin'] === $seen['pin']) {
+            unset($state['changed']);
+        } else {
+            $state['changed'] = $seen + ['at' => gmdate('Y-m-d\TH:i:s\Z')];
+            error_log('iserv-tfk-manager: certificate of ' . $base . ' changed, sha256 ' . $seen['fingerprint']);
+        }
+        state_write_json(CERT_FILE, $state);
+    });
+}
+
+/** Accept the changed certificate the admin was shown. */
+function cert_accept(string $base, string $fingerprint): void
+{
+    state_with_lock(CERT_FILE, static function () use ($base, $fingerprint): void {
+        $state = cert_state($base);
+        if (!isset($state['changed']) || !hash_equals((string)$state['changed']['fingerprint'], $fingerprint)) {
+            throw new RuntimeException('Das Zertifikat hat sich erneut geändert. Bitte Seite neu laden und erneut prüfen.');
+        }
+        $state['trusted'] = ['pin' => $state['changed']['pin'], 'fingerprint' => $state['changed']['fingerprint']];
+        unset($state['changed']);
+        state_write_json(CERT_FILE, $state);
+    });
+}
+
 final class OpnClient
 {
     private const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -434,7 +515,7 @@ final class OpnClient
     private int $uid;
     /** @var array reference to $_SESSION['opn'] */
     private $opn;
-    private string $caFile;
+    private bool $strictCert;
 
     public function __construct(array $cfg, int $uid, array &$opnSession)
     {
@@ -453,11 +534,7 @@ final class OpnClient
         if (!isset($this->opn['disconnected'])) {
             $this->opn['disconnected'] = false;
         }
-        $trust = tfk_trust();
-        $this->caFile = (string)($trust['ca_file'] ?? '');
-        if ($this->caFile !== '' && !is_readable($this->caFile)) {
-            throw new OpnError('Hinterlegte CA-Datei für OPNsense ist nicht lesbar: ' . $this->caFile);
-        }
+        $this->strictCert = !empty($cfg['pin_router']);
     }
 
     public function hasCookies(): bool
@@ -515,11 +592,55 @@ final class OpnClient
         }
     }
 
+    /**
+     * TFK Routers ship expired self-signed certificates, so chain checks cannot work. The key is
+     * remembered instead: a change is reported, or refused when 'pin_router' is set.
+     */
+    private function certOptions(): array
+    {
+        $opts = [CURLOPT_SSL_VERIFYPEER => false, CURLOPT_SSL_VERIFYHOST => 0, CURLOPT_CERTINFO => true];
+        $pin = $this->strictCert ? cert_trusted_pin($this->base) : null;
+        if ($pin !== null) {
+            $opts[CURLOPT_PINNEDPUBLICKEY] = 'sha256//' . $pin;
+        }
+        return $opts;
+    }
+
+    private function observeCert(CurlHandle $ch): void
+    {
+        $info = curl_getinfo($ch, CURLINFO_CERTINFO);
+        $pem = is_array($info) ? ($info[0]['Cert'] ?? null) : null;
+        if (is_string($pem)) {
+            try {
+                cert_observe($this->base, $pem);
+            } catch (Throwable $e) {
+                error_log('iserv-tfk-manager certificate: ' . $e->getMessage());
+            }
+        }
+    }
+
+    /** The refused certificate, read with a handshake only: no request, cookie or login is sent. */
+    private function probeCert(): void
+    {
+        $ch = curl_init($this->base . '/');
+        curl_setopt_array($ch, [
+            CURLOPT_CONNECT_ONLY => true, CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_TIMEOUT => 15,
+            CURLOPT_SSL_VERIFYPEER => false, CURLOPT_SSL_VERIFYHOST => 0, CURLOPT_CERTINFO => true,
+        ]);
+        if (curl_exec($ch) !== false) {
+            $this->observeCert($ch);
+        }
+    }
+
     private function transportError(int $errno, string $error): OpnError
     {
-        $tlsErrors = [35, 51, 53, 54, 58, 59, 60, 66, 77, 80, 82, 83, 90, 91, 98];
+        if ($errno === 90) {
+            $this->probeCert();
+            return new OpnError('Das Zertifikat des TFK Routers hat sich geändert, die Verbindung wurde gestoppt. Bitte in der Web-Oberfläche prüfen und bestätigen.');
+        }
+        $tlsErrors = [35, 51, 53, 54, 58, 59, 60, 66, 77, 80, 82, 83, 91, 98];
         if (in_array($errno, $tlsErrors, true)) {
-            return new OpnError('OPNsense-Zertifikat nicht vertrauenswürdig. CA-Zertifikat in /etc/tfkmanager/trust.php hinterlegen (oder Systemvertrauen prüfen).');
+            return new OpnError('Sichere Verbindung zum TFK Router fehlgeschlagen: ' . $error);
         }
         return new OpnError('OPNsense-Anfrage fehlgeschlagen: ' . ($error !== '' ? $error : 'Netzwerkfehler ' . $errno));
     }
@@ -545,9 +666,6 @@ final class OpnClient
             CURLOPT_CONNECTTIMEOUT => 10,
             CURLOPT_TIMEOUT => 60,
             CURLOPT_USERAGENT => self::UA,
-            // OPNsense appliances commonly use self-signed/expired certs; accept them.
-            CURLOPT_SSL_VERIFYPEER => false,
-            CURLOPT_SSL_VERIFYHOST => 0,
             CURLOPT_HTTPHEADER => $sendHeaders,
             CURLOPT_HEADERFUNCTION => static function ($ch, string $line) use (&$headerLines, &$status): int {
                 $trim = rtrim($line, "\r\n");
@@ -560,9 +678,7 @@ final class OpnClient
                 return strlen($line);
             },
         ];
-        if ($this->caFile !== '') {
-            $opts[CURLOPT_CAINFO] = $this->caFile;
-        }
+        $opts += $this->certOptions();
         if ($method === 'POST') {
             $opts[CURLOPT_POST] = true;
             $opts[CURLOPT_POSTFIELDS] = $body ?? '';
@@ -580,6 +696,7 @@ final class OpnClient
         if ($responseBody === false || $errno !== 0) {
             throw $this->transportError($errno, $error);
         }
+        $this->observeCert($ch);
         if ($status === 0) {
             $status = $infoStatus;
         }
@@ -972,21 +1089,32 @@ final class OpnClient
 
     public function reservationSnapshot(array $vlans): array
     {
-        $data = $this->getJson('/api/tfk/dhcp/static_leases');
-        return opn_parse_snapshot($data, $vlans);
+        return opn_parse_snapshot($this->staticPayload(), $vlans);
     }
 
-    public function dynamicLeases(array $vlans): array
+    /** Unmapped reply: one bucket of leases per interface. */
+    public function staticPayload(): array
     {
-        $data = $this->getJson('/api/tfk/dhcp/dynamic_leases');
-        return opn_parse_dynamic($data, $vlans);
+        return $this->getJson('/api/tfk/dhcp/static_leases');
+    }
+
+    /** Unmapped reply: rows name their network the way the router does (e.g. Gruen, WLANBYOD). */
+    public function dynamicPayload(): array
+    {
+        return $this->getJson('/api/tfk/dhcp/dynamic_leases');
+    }
+
+    /** The router's interface list, used to find the networks by name. */
+    public function interfacesInfo(): array
+    {
+        return $this->getJson('/api/interfaces/overview/interfacesInfo');
     }
 
     /** IPv4 interface networks (CIDR lists) per configured VLAN, best effort. */
     public function interfaceNetworks(array $vlans): array
     {
         try {
-            $data = $this->getJson('/api/interfaces/overview/interfacesInfo');
+            $data = $this->interfacesInfo();
         } catch (Throwable $e) {
             return array_fill(0, count($vlans), []);
         }
@@ -1038,8 +1166,6 @@ final class OpnClient
                 CURLOPT_CONNECTTIMEOUT => 10,
                 CURLOPT_TIMEOUT_MS => max(500, (int)round($seconds * 1000)),
                 CURLOPT_USERAGENT => self::UA,
-                CURLOPT_SSL_VERIFYPEER => false,
-                CURLOPT_SSL_VERIFYHOST => 0,
                 CURLOPT_HTTPHEADER => $headers,
                 CURLOPT_WRITEFUNCTION => static function ($ch, string $chunk) use (&$body): int {
                     $body .= $chunk;
@@ -1059,15 +1185,14 @@ final class OpnClient
                     return strlen($line);
                 },
             ];
-            if ($this->caFile !== '') {
-                $opts[CURLOPT_CAINFO] = $this->caFile;
-            }
+            $opts += $this->certOptions();
             curl_setopt_array($ch, $opts);
             curl_exec($ch);
             $errno = curl_errno($ch);
             $error = curl_error($ch);
             $totalTime = (float)curl_getinfo($ch, CURLINFO_TOTAL_TIME);
             $infoStatus = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $this->observeCert($ch);
             if ($status === 0) {
                 $status = $infoStatus;
             }

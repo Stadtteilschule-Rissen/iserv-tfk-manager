@@ -336,6 +336,25 @@
     return S.config && Array.isArray(S.config.vlans) ? S.config.vlans : [];
   }
 
+  /** Networks keep their position; the ones this router does not have are only hidden. */
+  function vlanAvailable(v) {
+    return !!v && v.available !== false;
+  }
+
+  /** Sent with every request about a network, so the server can refuse a changed assignment. */
+  function vlanIface(i) {
+    var v = vlans()[i];
+    return v && v.iface ? String(v.iface) : '';
+  }
+
+  /** The wanted network, or the first one the router has. */
+  function usableNetwork(i) {
+    var vl = vlans();
+    if (vlanAvailable(vl[i])) return i;
+    for (var k = 0; k < vl.length; k++) if (vlanAvailable(vl[k])) return k;
+    return 0;
+  }
+
   function vlanLabel(i) {
     var v = vlans()[i];
     return v && v.label ? String(v.label) : ('VLAN ' + (i + 1));
@@ -567,16 +586,24 @@
   // Session / login / shell
   // ---------------------------------------------------------------------------
 
+  function applyConfig(c) {
+    if (!c || typeof c !== 'object') return;
+    S.config = {
+      opnsense_url: c.opnsense_url ? String(c.opnsense_url) : '',
+      vlans: Array.isArray(c.vlans) ? c.vlans : [],
+      networks_auto: c.networks_auto === true,
+      interfaces: Array.isArray(c.interfaces) ? c.interfaces : [],
+      cert_changed: c.cert_changed && typeof c.cert_changed === 'object' ? c.cert_changed : null
+    };
+  }
+
   function applySession(sess) {
     if (!sess) return;
     S.version = sess.version !== null && sess.version !== undefined ? String(sess.version) : '';
     S.iservUser = sess.iserv_user !== null && sess.iserv_user !== undefined ? String(sess.iserv_user) : '';
     S.remoteEnabled = sess.remote_enabled === true;
     if (sess.config && typeof sess.config === 'object') {
-      S.config = {
-        opnsense_url: sess.config.opnsense_url ? String(sess.config.opnsense_url) : '',
-        vlans: Array.isArray(sess.config.vlans) ? sess.config.vlans : []
-      };
+      applyConfig(sess.config);
     }
     S.opnsense = Object.assign(
       { connected: false, username: null, saved: false, disconnected: false },
@@ -597,10 +624,7 @@
     if (s.iserv_user !== null && s.iserv_user !== undefined) S.iservUser = String(s.iserv_user);
     S.remoteEnabled = s.remote_enabled === true;
     if (s.config && typeof s.config === 'object') {
-      S.config = {
-        opnsense_url: s.config.opnsense_url ? String(s.config.opnsense_url) : '',
-        vlans: Array.isArray(s.config.vlans) ? s.config.vlans : []
-      };
+      applyConfig(s.config);
     }
     if (s.opnsense && typeof s.opnsense === 'object') {
       S.opnsense = Object.assign(
@@ -650,6 +674,11 @@
     if (lg.error) banners.appendChild(banner(lg.error, 'danger'));
     if (lg.info) banners.appendChild(banner(lg.info, 'info'));
     card.appendChild(banners);
+    if (S.config.cert_changed) {
+      var certSlot = el('div');
+      card.appendChild(certSlot);
+      renderRouterNotices(certSlot, true);
+    }
 
     var busy = !!lg.busy;
 
@@ -795,6 +824,7 @@
     S.login.username = res.username !== null && res.username !== undefined ? String(res.username) : username;
     S.login.error = res.error || 'Anmeldung fehlgeschlagen.';
     if (S.screen === 'login') renderLogin();
+    await refreshSessionQuiet(); // a refused router certificate is confirmed on this page
   }
 
   async function enterApp() {
@@ -1509,6 +1539,7 @@
         var cur = edit[i] || { start: '', end: '' };
         if (inp.start.value !== String(cur.start || '')) inp.start.value = String(cur.start || '');
         if (inp.end.value !== String(cur.end || '')) inp.end.value = String(cur.end || '');
+        inp.row.hidden = !vlanAvailable(vlans()[i]);
         inp.start.disabled = busy.save;
         inp.end.disabled = busy.save;
       });
@@ -1613,11 +1644,10 @@
         S.leases.poolEdit[i].end = endInp.value;
         S.leases.poolEditDirty = true;
       });
-      inputs.push({ start: startInp, end: endInp });
-      var db = mkButton('Vom TFK Router erkennen', { cls: 'secondary small' });
+            var db = mkButton('Vom TFK Router erkennen', { cls: 'secondary small' });
       db.addEventListener('click', guard(function () { return doDetect(i); }));
       detectBtns.push(db);
-      rangesGrid.appendChild(el('div', { class: 'range-row' },
+      var row = el('div', { class: 'range-row' },
         el('span', { class: 'range-label', text: v.label + (i < 2 ? ' *' : '') }),
         el('div', { class: 'range-inputs' },
           startInp,
@@ -1625,7 +1655,9 @@
           endInp
         ),
         db
-      ));
+      );
+      inputs.push({ start: startInp, end: endInp, row: row });
+      rangesGrid.appendChild(row);
     });
 
     container.appendChild(card);
@@ -1647,6 +1679,7 @@
       lz.loading = false;
       lz.pending = null;
       if (res.ok) {
+        applyConfig(res.config);
         lz.snapshot = res.snapshot && typeof res.snapshot === 'object' ? res.snapshot : { managed: [], other: [] };
         lz.dynamic = Array.isArray(res.dynamic) ? res.dynamic : [];
         if (res.pools) lz.pools = res.pools;
@@ -1697,7 +1730,7 @@
   }
 
   function compareBody(network, source) {
-    var body = { network: network, source: source.source };
+    var body = { network: network, iface: vlanIface(network), source: source.source };
     if (source.source === 'csv') {
       if (source.text_b64 !== null && source.text_b64 !== undefined) body.text_b64 = String(source.text_b64);
       else body.text = source.text !== null && source.text !== undefined ? String(source.text) : '';
@@ -2290,6 +2323,7 @@
   function moveDraftBody(draft) {
     var body = {
       network: draft.network,
+      iface: vlanIface(draft.network),
       name: draft.name,
       ip: draft.ip,
       mac: draft.mac,
@@ -2625,7 +2659,7 @@
         ip: lease.ip !== null && lease.ip !== undefined ? String(lease.ip) : '',
         mac: lease.mac !== null && lease.mac !== undefined ? String(lease.mac) : ''
       };
-      var res = await api('leases/move/apply', { network: network, name: original.name, ip: original.ip, mac: original.mac, original: original, action: 'delete' });
+      var res = await api('leases/move/apply', { network: network, iface: vlanIface(network), name: original.name, ip: original.ip, mac: original.mac, original: original, action: 'delete' });
       if (st.closed) { st.applying = false; return; }
       st.applying = false;
       if (res.ok) {
@@ -2640,6 +2674,93 @@
       fire(refreshLeases());
     }));
     sync();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Network assignment and router certificate notices
+  // ---------------------------------------------------------------------------
+
+  function interfaceText(f) {
+    var cidrs = Array.isArray(f.cidrs) ? f.cidrs.slice(0, 2).join(', ') : '';
+    return (f.name ? f.name + ' · ' : '') + f.iface + (cidrs ? ' (' + cidrs + ')' : '');
+  }
+
+  function openNetworksModal() {
+    var m = openModal({ title: 'Netze zuordnen' });
+    var errorSlot = el('div');
+    var list = S.config.interfaces || [];
+    m.body.append(errorSlot, el('p', {
+      text: list.some(function (f) { return f.name; })
+        ? 'Welche Schnittstelle des TFK Routers gehört zu welchem Netz?'
+        : 'Der TFK Router hat die Namen seiner Schnittstellen nicht genannt. Bitte anhand der Adressen zuordnen, z. B. welche Adressen im Grünen Netz vergeben werden.'
+    }));
+    var selects = vlans().map(function (v, i) {
+      var id = 'network-iface-' + i;
+      var sel = el('select', { class: 'input', id: id });
+      sel.appendChild(el('option', { value: '', text: 'Nicht vorhanden' }));
+      if (list.length) list.forEach(function (f) { sel.appendChild(el('option', { value: f.iface, text: interfaceText(f) })); });
+      else vlans().forEach(function (d) { if (d.iface) sel.appendChild(el('option', { value: d.iface, text: d.iface })); });
+      sel.value = v.iface || '';
+      if (sel.selectedIndex < 0) sel.value = '';
+      m.body.appendChild(el('div', { class: 'field' }, el('label', { for: id, text: v.label }), sel));
+      return sel;
+    });
+    async function save(ifaces, btn) {
+      setBtnState(btn, false, true);
+      var res = await api('networks/save', { ifaces: ifaces });
+      setBtnState(btn, false, false);
+      if (!res.ok) {
+        setBanner(errorSlot, res.error || 'Zuordnung konnte nicht gespeichert werden.', 'danger');
+        return;
+      }
+      applyConfig(res.config);
+      closeModal(true);
+      toast('Netz-Zuordnung gespeichert.', 'success');
+      navigate(S.page);
+      await refreshLeases();
+    }
+    var autoBtn = mkButton('Automatisch erkennen', { cls: 'secondary' });
+    autoBtn.addEventListener('click', guard(function () { return save(null, autoBtn); }));
+    var saveBtn = mkButton('Zuordnung bestätigen', { cls: 'primary' });
+    saveBtn.addEventListener('click', guard(function () {
+      return save(selects.map(function (sel) { return sel.value; }), saveBtn);
+    }));
+    m.foot.append(autoBtn, saveBtn);
+  }
+
+  function renderRouterNotices(slot, certOnly) {
+    clear(slot);
+    function notice(text, kind, btn) {
+      var b = banner(text, kind);
+      if (btn) b.append(' ', btn);
+      slot.appendChild(b);
+    }
+    var cert = S.config.cert_changed;
+    if (cert) {
+      notice('Das Zertifikat des TFK Routers hat sich geändert. Das ist nach einem Update des Routers normal. Neuer SHA-256-Fingerabdruck: ' + cert.fingerprint, 'warning',
+        button('Neues Zertifikat bestätigen', 'secondary small', async function () {
+          var res = await api('router/trust', { fingerprint: cert.fingerprint });
+          if (res.ok) {
+            applyConfig(res.config);
+            toast('Zertifikat bestätigt.', 'success');
+          } else {
+            toast(res.error || 'Bestätigen fehlgeschlagen.', 'error');
+          }
+          renderRouterNotices(slot, certOnly);
+        }));
+    }
+    if (certOnly || !S.config.networks_auto || !S.leases.loaded) return;
+    var assign = function () { return button('Netze zuordnen…', 'secondary small', openNetworksModal); };
+    var vl = vlans();
+    if (vl.some(function (v) { return v.source === 'default'; })) {
+      notice('Die Netze konnten auf dem TFK Router nicht automatisch erkannt werden. Änderungen sind gesperrt, bis die Zuordnung bestätigt ist.', 'warning', assign());
+      return;
+    }
+    var labels = function (list) { return list.map(function (v) { return v.label; }).join(', '); };
+    var ambiguous = vl.filter(function (v) { return v.source === 'ambiguous'; });
+    if (ambiguous.length) notice('Mehrere Schnittstellen passen zu: ' + labels(ambiguous) + '. Bitte die richtige auswählen.', 'warning', assign());
+    var missing = vl.filter(function (v) { return v.source === 'detected' && !vlanAvailable(v); });
+    if (missing.length) notice('Auf dem TFK Router nicht gefunden: ' + labels(missing) + '.', 'info', assign());
   }
 
   function mountLeases(content, headerActions) {
@@ -2657,8 +2778,9 @@
     );
     headerActions.append(refreshBtn, autoLabel);
 
+    var noticeSlot = el('div');
     var errorSlot = el('div');
-    content.appendChild(errorSlot);
+    content.append(noticeSlot, errorSlot);
 
     var kindTabs = el('div', { class: 'tabs vlan-tabs', role: 'tablist', 'aria-label': 'Lease-Ansicht' });
     var kindRefs = [];
@@ -2685,9 +2807,7 @@
     var staticExportWrap = el('div', { class: 'toolbar wrap' });
     var newLeaseBtn = mkButton('Neues Lease', { cls: 'primary small' });
     newLeaseBtn.addEventListener('click', guard(function () {
-      var net = S.leases.activeVlanTab;
-      if (net < 0 || net >= Math.max(1, vlans().length)) net = 0;
-      openLeaseModal({ mode: 'create', network: net });
+      openLeaseModal({ mode: 'create', network: usableNetwork(S.leases.activeVlanTab) });
     }));
     staticExportWrap.appendChild(newLeaseBtn);
     var staticExportBtns = [];
@@ -2713,14 +2833,14 @@
     ));
     var dynTabs = el('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Schnittstellenfilter' });
     var dynFilterRefs = [];
-    function addDynTab(value, label) {
+    function addDynTab(value, label, index) {
       var tb = el('button', { type: 'button', class: 'tab', text: label, role: 'tab' });
       tb.addEventListener('click', guard(function () { S.leases.dynamicFilter = value; sync(); }));
       dynTabs.appendChild(tb);
-      dynFilterRefs.push({ value: value, btn: tb });
+      dynFilterRefs.push({ value: value, btn: tb, index: index });
     }
     addDynTab('all', 'Alle Schnittstellen');
-    vlans().forEach(function (v) { addDynTab(v.label, v.label); });
+    vlans().forEach(function (v, i) { addDynTab(v.label, v.label, i); });
     var dynExportBtn = button('Angezeigte dynamische Leases exportieren…', 'secondary small', exportDynamicCsv);
     dynCard.appendChild(el('div', { class: 'toolbar between wrap' }, dynTabs, dynExportBtn));
     var dynTableSlot = el('div');
@@ -2731,6 +2851,10 @@
       setBtnState(refreshBtn, false, S.leases.loading);
       autoCheck.checked = !!S.leases.autoRefresh;
       setBanner(errorSlot, S.leases.error, 'danger');
+      renderRouterNotices(noticeSlot);
+      dynFilterRefs.forEach(function (ref) {
+        if (ref.index !== undefined) ref.btn.hidden = !vlanAvailable(vlans()[ref.index]);
+      });
       poolsCard.sync();
 
       var kind = S.leases.kindTab === 'dynamic' ? 'dynamic' : 'static';
@@ -2744,8 +2868,7 @@
       });
 
       var vl = vlans();
-      var activeTab = S.leases.activeVlanTab;
-      if (activeTab < 0 || activeTab >= Math.max(1, vl.length)) activeTab = 0;
+      var activeTab = usableNetwork(S.leases.activeVlanTab);
       S.leases.activeVlanTab = activeTab;
       var snap = S.leases.snapshot;
       var managed = snap && Array.isArray(snap.managed) ? snap.managed : null;
@@ -2755,8 +2878,12 @@
         var active = i === activeTab;
         btn.classList.toggle('active', active);
         btn.setAttribute('aria-selected', active ? 'true' : 'false');
+        btn.hidden = !vlanAvailable(vl[i]);
       });
-      staticExportBtns.forEach(function (b) { b.disabled = !snap; });
+      staticExportBtns.forEach(function (b, i) {
+        b.disabled = !snap;
+        b.hidden = !vlanAvailable(vl[i]);
+      });
       clear(staticTableSlot);
       if (!snap) {
         staticTableSlot.appendChild(el('div', {
@@ -3068,13 +3195,14 @@
 
     function sync() {
       var vl = vlans();
-      if (S.inv.network < 0 || S.inv.network >= Math.max(1, vl.length)) S.inv.network = 0;
+      S.inv.network = usableNetwork(S.inv.network);
       var network = S.inv.network;
       var book = bookFor(network);
 
       // Tabs
       clear(tabsEl);
       vl.forEach(function (v, i) {
+        if (!vlanAvailable(v)) return;
         var tb = el('button', { type: 'button', class: 'tab' + (i === network ? ' active' : ''), text: v.label, role: 'tab', 'aria-selected': i === network ? 'true' : 'false' });
         tb.addEventListener('click', guard(function () {
           if (S.inv.network === i) return;

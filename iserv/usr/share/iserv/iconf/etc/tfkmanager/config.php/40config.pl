@@ -7,6 +7,7 @@ our $conf;
 
 sub php_str { my $s = shift // ''; $s =~ s/([\\'])/\\$1/g; "'$s'" }
 sub php_list { '[' . join(', ', map { php_str($_) } @{ $_[0] // [] }) . ']' }
+sub php_bool { my $v = lc(shift // '0'); ($v && $v !~ /^(false|no|off)$/) ? 'true' : 'false' }
 
 my $iserv = "https://$conf->{Servername}";
 
@@ -27,8 +28,7 @@ print "    'opnsense_url' => ", php_str($conf->{TfkmanagerOpnsenseUrl}), ",\n";
 print "    'vlans' => [", join(', ', @vlans), "],\n";
 print "    'allowed_groups' => ", php_list($conf->{TfkmanagerAllowedGroups}), ",\n";
 print "    'allowed_roles' => ", php_list($conf->{TfkmanagerAllowedRoles}), ",\n";
-my $remote = $conf->{TfkmanagerRemoteEnabled} // '0';
-my $remote_on = ($remote && lc("$remote") ne 'false' && "$remote" ne '0' && lc("$remote") ne 'no' && lc("$remote") ne 'off') ? 'true' : 'false';
-print "    'remote_enabled' => $remote_on,\n";
+print "    'remote_enabled' => ", php_bool($conf->{TfkmanagerRemoteEnabled}), ",\n";
+print "    'pin_router' => ", php_bool($conf->{TfkmanagerPinRouter}), ",\n";
 print "    'db_user' => 'tfkmanager',\n";
 print "];\n";

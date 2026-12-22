@@ -33,18 +33,57 @@ function api_default_opn(): array
 
 function api_session_payload(array $cfg, int $uid): array
 {
-    $vlans = tfk_vlans($cfg);
     return [
         'ok' => true,
         'version' => TFK_VERSION,
         'iserv_user' => (string)($_SESSION['iserv_user'] ?? ''),
         'remote_enabled' => !empty($cfg['remote_enabled']),
-        'config' => [
-            'opnsense_url' => (string)($cfg['opnsense_url'] ?? ''),
-            'vlans' => array_map(static fn(array $v): array => ['label' => $v['label'], 'iface' => $v['iface'], 'aliases' => $v['aliases']], $vlans),
-        ],
+        'config' => api_config_payload($cfg),
         'opnsense' => api_opn_state($cfg, $uid),
     ];
+}
+
+/** Router address, networks and a pending certificate change, shared by web and remote session. */
+function api_config_payload(array $cfg): array
+{
+    $auto = networks_auto($cfg);
+    $cert = null;
+    try {
+        $cert = cert_state(opn_normalize_base((string)($cfg['opnsense_url'] ?? '')))['changed'] ?? null;
+    } catch (OpnError $e) {
+        // No usable router address yet.
+    }
+    return [
+        'opnsense_url' => (string)($cfg['opnsense_url'] ?? ''),
+        'vlans' => tfk_vlans($cfg),
+        'networks_auto' => $auto,
+        'interfaces' => $auto ? networks_state($cfg)['interfaces'] : [],
+        'cert_changed' => $cert === null ? null : ['fingerprint' => $cert['fingerprint'], 'at' => $cert['at']],
+    ];
+}
+
+/** Learn which interface carries which network, from the lease API and the router's interface list. */
+function api_networks_refresh(array $cfg, OpnClient $client, ?array $staticPayload = null, array $dynamicPayload = []): void
+{
+    if (!networks_auto($cfg)) {
+        return;
+    }
+    try {
+        $staticPayload ??= $client->staticPayload();
+        try {
+            $list = $client->interfacesInfo();
+        } catch (OpnError $e) {
+            if ($e->needsLogin) {
+                throw $e;
+            }
+            $list = []; // not offered or not permitted: the lease API alone is enough
+        }
+        networks_remember($cfg, $list, $dynamicPayload, $staticPayload);
+    } catch (OpnError $e) {
+        if ($e->needsLogin) {
+            throw $e;
+        }
+    }
 }
 
 function api_opn_state(array $cfg, int $uid): array
@@ -87,13 +126,28 @@ function api_record_history(array $lines): void
     }
 }
 
-function api_network_index(array $vlans, mixed $value): array
+/** Networks that were never matched against the router may be shown, but not changed. */
+function api_require_writable(array $vlan): void
+{
+    if (($vlan['source'] ?? '') === 'default') {
+        throw new ApiError('Die Netze wurden auf dem TFK Router noch nicht erkannt. Bitte zuerst in der Web-Oberfläche unter „Aktuelle Leases“ die Netz-Zuordnung bestätigen.');
+    }
+}
+
+/** $iface: the interface the client means; a mismatch stops the request instead of hitting another network. */
+function api_network_index(array $vlans, mixed $value, mixed $iface = null): array
 {
     if (is_string($value) && ctype_digit($value)) {
         $value = (int)$value;
     }
     if (!is_int($value) || !isset($vlans[$value])) {
         throw new ApiError('Unbekanntes VLAN.');
+    }
+    if (is_string($iface) && $iface !== '' && $iface !== $vlans[$value]['iface']) {
+        throw new ApiError('Die Zuordnung der Netze hat sich geändert. Bitte Leases aktualisieren und erneut versuchen.');
+    }
+    if (!($vlans[$value]['available'] ?? true)) {
+        throw new ApiError($vlans[$value]['label'] . ' wurde auf dem TFK Router nicht gefunden.');
     }
     return [$value, $vlans[$value]];
 }
@@ -116,24 +170,27 @@ function api_opn_client(array $cfg, int $uid): OpnClient
 
 function api_pools_update(array $cfg, array $vlans, array $staticsByVlan, array $dynamic): array
 {
-    $saved = state_read_json('pools.json', null);
-    $state = pools_load(is_array($saved) ? $saved : null, $vlans);
-    $res = pools_update($state, $staticsByVlan, $dynamic, $vlans, date('Y-m-d H:i'));
     $message = '';
-    try {
-        if (!empty($res['lines'])) {
-            try {
-                state_append_file('usage.csv', pools_usage_header(), implode("\n", $res['lines']) . "\n");
-            } catch (Throwable $e) {
-                $message = 'Auslastung konnte nicht aufgezeichnet werden: ' . $e->getMessage();
+    $res = state_with_lock('pools.json', static function () use ($vlans, $staticsByVlan, $dynamic, &$message): array {
+        $saved = state_read_json('pools.json', null);
+        $state = pools_load(is_array($saved) ? $saved : null, $vlans);
+        $res = pools_update($state, $staticsByVlan, $dynamic, $vlans, date('Y-m-d H:i'));
+        try {
+            if (!empty($res['lines'])) {
+                try {
+                    state_append_file('usage.csv', pools_usage_header(), implode("\n", $res['lines']) . "\n");
+                } catch (Throwable $e) {
+                    $message = 'Auslastung konnte nicht aufgezeichnet werden: ' . $e->getMessage();
+                }
             }
+            if (!empty($res['lines']) || !empty($res['changed'])) {
+                state_write_json('pools.json', pools_persist_payload($res['state']));
+            }
+        } catch (Throwable $e) {
+            $message = $message ?: 'Zustand konnte nicht gespeichert werden: ' . $e->getMessage();
         }
-        if (!empty($res['lines']) || !empty($res['changed'])) {
-            state_write_json('pools.json', pools_persist_payload($res['state']));
-        }
-    } catch (Throwable $e) {
-        $message = $message ?: 'Zustand konnte nicht gespeichert werden: ' . $e->getMessage();
-    }
+        return $res;
+    });
     $public = pools_public($res['state'], $vlans, $res['usage']);
     $public['message'] = $message;
     return [$res['state'], $public];
@@ -225,7 +282,7 @@ function api_status_labels(): array
 
 function api_draft_from_body(array $body, array $vlans): array
 {
-    [$network] = api_network_index($vlans, $body['network'] ?? null);
+    [$network] = api_network_index($vlans, $body['network'] ?? null, $body['iface'] ?? null);
     $original = null;
     if (isset($body['original']) && is_array($body['original'])) {
         $original = [
@@ -562,6 +619,7 @@ function api_dispatch(string $path, array $body, array $cfg, int $uid): array
                     }
                     throw new ApiError($e->getMessage(), ['needs_login' => false]);
                 }
+                api_networks_refresh($cfg, $client);
                 return ['opnsense' => api_opn_state($cfg, $uid)];
             }
             $uname = creds_username($uid);
@@ -590,6 +648,7 @@ function api_dispatch(string $path, array $body, array $cfg, int $uid): array
                 // Logged in for this browser session, but the auto-login record could not be stored.
                 error_log('iserv-tfk-manager credentials: ' . $e->getMessage());
             }
+            api_networks_refresh($cfg, $client);
             return ['opnsense' => api_opn_state($cfg, $uid)];
         }
 
@@ -606,12 +665,33 @@ function api_dispatch(string $path, array $body, array $cfg, int $uid): array
 
         // --- Leases and pools ---------------------------------------------------
         case 'leases/refresh': {
-            $vlans = tfk_vlans($cfg);
             $client = api_opn_client($cfg, $uid);
-            $snapshot = $client->reservationSnapshot($vlans);
-            $dynamic = $client->dynamicLeases($vlans);
+            $dynamicPayload = $client->dynamicPayload();
+            $staticPayload = $client->staticPayload();
+            api_networks_refresh($cfg, $client, $staticPayload, $dynamicPayload);
+            $vlans = tfk_vlans($cfg);
+            $snapshot = opn_parse_snapshot($staticPayload, $vlans);
+            $dynamic = opn_parse_dynamic($dynamicPayload, $vlans);
             [, $pools] = api_pools_update($cfg, $vlans, $snapshot['managed'], $dynamic);
-            return ['snapshot' => $snapshot, 'dynamic' => $dynamic, 'pools' => $pools];
+            $config = api_config_payload($cfg);
+            if ($config['networks_auto'] && $config['interfaces'] === []) {
+                $config['interfaces'] = networks_from_static($staticPayload);
+            }
+            return ['snapshot' => $snapshot, 'dynamic' => $dynamic, 'pools' => $pools, 'config' => $config];
+        }
+
+        case 'networks/save': {
+            if (!networks_auto($cfg)) {
+                throw new ApiError('Die Netze sind in den IServ-Einstellungen fest eingetragen.');
+            }
+            $ifaces = $body['ifaces'] ?? null;
+            networks_choose($cfg, is_array($ifaces) ? $ifaces : null);
+            return ['config' => api_config_payload($cfg)];
+        }
+
+        case 'router/trust': {
+            cert_accept(opn_normalize_base((string)($cfg['opnsense_url'] ?? '')), (string)($body['fingerprint'] ?? ''));
+            return ['config' => api_config_payload($cfg)];
         }
 
         case 'pools/save': {
@@ -628,13 +708,16 @@ function api_dispatch(string $path, array $body, array $cfg, int $uid): array
                 }
                 $ranges[] = ['start' => (string)($r['start'] ?? ''), 'end' => (string)($r['end'] ?? '')];
             }
-            $saved = state_read_json('pools.json', null);
-            $state = pools_load(is_array($saved) ? $saved : null, $vlans);
-            $res = pools_save_ranges($state, $ranges, $vlans);
-            if (empty($res['ok'])) {
-                throw new ApiError((string)($res['error'] ?? 'Bereiche konnten nicht gespeichert werden.'));
-            }
-            state_write_json('pools.json', pools_persist_payload($res['state']));
+            $res = state_with_lock('pools.json', static function () use ($ranges, $vlans): array {
+                $saved = state_read_json('pools.json', null);
+                $state = pools_load(is_array($saved) ? $saved : null, $vlans);
+                $res = pools_save_ranges($state, $ranges, $vlans);
+                if (empty($res['ok'])) {
+                    throw new ApiError((string)($res['error'] ?? 'Bereiche konnten nicht gespeichert werden.'));
+                }
+                state_write_json('pools.json', pools_persist_payload($res['state']));
+                return $res;
+            });
             $public = pools_public($res['state'], $vlans, array_fill(0, count($vlans), null));
             $public['message'] = 'Bereiche gespeichert. Leases aktualisieren, um die Auslastung neu zu berechnen.';
             return ['pools' => $public];
@@ -645,7 +728,7 @@ function api_dispatch(string $path, array $body, array $cfg, int $uid): array
             $iface = (string)($body['iface'] ?? '');
             $found = false;
             foreach ($vlans as $vlan) {
-                if ($vlan['iface'] === $iface) {
+                if ($iface !== '' && $vlan['iface'] === $iface) {
                     $found = true;
                     break;
                 }
@@ -672,7 +755,7 @@ function api_dispatch(string $path, array $body, array $cfg, int $uid): array
         // --- Inventory sync -----------------------------------------------------
         case 'inventory/compare': {
             $vlans = tfk_vlans($cfg);
-            [$network, $vlan] = api_network_index($vlans, $body['network'] ?? null);
+            [$network, $vlan] = api_network_index($vlans, $body['network'] ?? null, $body['iface'] ?? null);
             $client = api_opn_client($cfg, $uid);
             $networks = $client->interfaceNetworks($vlans);
             $incoming = api_incoming($body, $cfg, $network, $networks[$network] ?? []);
@@ -710,7 +793,7 @@ function api_dispatch(string $path, array $body, array $cfg, int $uid): array
 
         case 'batch/prepare': {
             $vlans = tfk_vlans($cfg);
-            [$network, $vlan] = api_network_index($vlans, $body['network'] ?? null);
+            [$network, $vlan] = api_network_index($vlans, $body['network'] ?? null, $body['iface'] ?? null);
             $client = api_opn_client($cfg, $uid);
             $networks = $client->interfaceNetworks($vlans);
             $incoming = api_incoming($body, $cfg, $network, $networks[$network] ?? []);
@@ -816,6 +899,10 @@ function api_dispatch(string $path, array $body, array $cfg, int $uid): array
             $vlans = tfk_vlans($cfg);
             if (!isset($vlans[$network])) {
                 throw new ApiError('Unbekanntes VLAN.');
+            }
+            api_network_index($vlans, $network);
+            if (empty($body['dry_run'])) {
+                api_require_writable($vlans[$network]);
             }
             $client = api_opn_client($cfg, $uid);
             $snapshot = $client->reservationSnapshot($vlans);
@@ -979,6 +1066,7 @@ function api_dispatch(string $path, array $body, array $cfg, int $uid): array
             if (!in_array($action, ['add', 'update', 'delete'], true)) {
                 throw new ApiError('Unbekannte Aktion.');
             }
+            api_require_writable($vlans[$draft['network']]);
             $client = api_opn_client($cfg, $uid);
             $snapshot = $client->reservationSnapshot($vlans);
             $original = isset($draft['original']) && is_array($draft['original']) ? $draft['original'] : null;

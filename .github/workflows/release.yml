@@ -36,7 +36,7 @@ jobs:
           grep -q 'iconf/etc/postgresql/all/pg_ident.conf/20tfkmanager' /tmp/contents
           grep -q 'iconf/var/lib/iserv/auth/clients/tfkmanager.json/40tfkmanager.templ' /tmp/contents
           grep -q 'share/iserv/iservcfg/config/80tfkmanager' /tmp/contents
-          grep -q 'share/iserv-tfk-manager/trust.example.php' /tmp/contents
+          grep -q 'share/iserv-tfk-manager/lib/networks.php' /tmp/contents
           grep -q 'share/iserv-tfk-manager/index.php' /tmp/contents
           grep -q 'share/iserv-tfk-manager/api.php' /tmp/contents
           grep -q 'share/iserv-tfk-manager/lib/leases.php' /tmp/contents

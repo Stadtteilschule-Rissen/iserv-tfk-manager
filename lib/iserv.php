@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-// Read-only access to the IServ database: access check (groups/roles) and the built-in
+// Access to the IServ database (writes only in iserv_host_add): access check (groups/roles) and the built-in
 // host/device inventory (table "hosts") for the "Aus IServ importieren" button.
 
 /** PDO connection as the read-only DB role (peer auth over the socket, no password). */
