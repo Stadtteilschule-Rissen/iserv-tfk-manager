@@ -114,8 +114,9 @@ Die Einstellungen werden von `iservchk` in die nicht-geheime Datei `/etc/tfkmana
 
 Grünes Netz, BYOD und Peripherie heißen auf jedem TFK Router gleich, liegen aber je nach Schule auf
 unterschiedlichen Schnittstellen (`lan`, `opt4`, …). Das Paket liest die Schnittstellen deshalb nach
-der Anmeldung vom TFK Router und ordnet sie am Namen zu. Nennt die Schnittstellenliste keine Namen,
-werden sie aus den dynamischen Leases übernommen (Netzname und Adressbereich).
+der Anmeldung vom TFK Router und ordnet sie am Namen zu. Quellen sind die Lease-Schnittstelle
+(Name je Schnittstelle), die Schnittstellenliste und zuletzt die dynamischen Leases (Netzname und
+Adressbereich).
 
 - Fehlt ein Netz, wird es ausgeblendet.
 - Passen mehrere Schnittstellen zu einem Netz oder ist die Liste nicht lesbar, fragt die

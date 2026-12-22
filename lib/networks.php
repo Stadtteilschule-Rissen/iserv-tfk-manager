@@ -68,6 +68,45 @@ function networks_interfaces(array $payload): array
 }
 
 /**
+ * Interfaces of the vendor's lease API: one bucket per interface id, usually with its name, e.g.
+ * {"opt4": {"name": "WLANBYOD", "leases": {...}}}. 'cidrs' holds a sample address for the manual choice.
+ */
+function networks_from_static(array $payload): array
+{
+    $root = is_array($payload['rows'] ?? null) ? $payload['rows'] : $payload;
+    $out = [];
+    foreach ($root as $iface => $bucket) {
+        if (!is_string($iface) || !is_array($bucket) || preg_match('/\A[A-Za-z0-9_.-]+\z/', $iface) !== 1) {
+            continue;
+        }
+        $name = array_key_exists('leases', $bucket) && is_string($bucket['name'] ?? null) ? trim($bucket['name']) : '';
+        $rows = [];
+        $seen = [];
+        opn_collect_static($bucket['leases'] ?? $bucket, $rows, $seen);
+        $out[] = [
+            'iface' => $iface,
+            'name' => networks_name_useful($name, $iface) ? $name : '',
+            'cidrs' => $rows === [] ? [] : ['z. B. ' . $rows[0]['ip']],
+        ];
+    }
+    return $out;
+}
+
+/** The interface list, completed and corrected by the names from the lease API. */
+function networks_merge(array $interfaces, array $static): array
+{
+    $out = array_column($interfaces, null, 'iface');
+    foreach ($static as $row) {
+        if (!isset($out[$row['iface']])) {
+            $out[$row['iface']] = $row;
+        } elseif ($row['name'] !== '') {
+            $out[$row['iface']]['name'] = $row['name'];
+        }
+    }
+    return array_values($out);
+}
+
+/**
  * Fill missing names from the dynamic leases: their rows carry the router's network name, and
  * their addresses show which interface that name belongs to. Contradicting rows give no name.
  */
@@ -137,23 +176,6 @@ function networks_detect(array $interfaces): array
     return ['found' => $found, 'ambiguous' => $ambiguous];
 }
 
-/** Choices for the manual assignment when the router hides its interface list: lease buckets with a sample address. */
-function networks_from_static(array $payload): array
-{
-    $root = is_array($payload['rows'] ?? null) ? $payload['rows'] : $payload;
-    $out = [];
-    foreach ($root as $iface => $bucket) {
-        if (!is_string($iface) || !is_array($bucket) || preg_match('/\A[A-Za-z0-9_.-]+\z/', $iface) !== 1) {
-            continue;
-        }
-        $rows = [];
-        $seen = [];
-        opn_collect_static($bucket['leases'] ?? $bucket, $rows, $seen);
-        $out[] = ['iface' => $iface, 'name' => '', 'cidrs' => $rows === [] ? [] : ['z. B. ' . $rows[0]['ip']]];
-    }
-    return $out;
-}
-
 /** Automatic unless the setting holds something other than the value shipped before 1.2. */
 function networks_auto(array $cfg): bool
 {
@@ -217,11 +239,12 @@ function networks_vlans(array $cfg): array
     return $out;
 }
 
-/** Remember the router's interface list. An unreadable or empty list keeps the last good one. */
-function networks_remember(array $cfg, array $payload, array $dynamicPayload = []): void
+/** Remember the router's interfaces. A reply without any names keeps the last good result. */
+function networks_remember(array $cfg, array $payload, array $dynamicPayload = [], array $staticPayload = []): void
 {
-    $interfaces = networks_name_by_leases(networks_interfaces($payload), $dynamicPayload);
-    if ($interfaces === []) {
+    $listed = networks_interfaces($payload);
+    $interfaces = networks_name_by_leases(networks_merge($listed, networks_from_static($staticPayload)), $dynamicPayload);
+    if ($listed === [] && array_filter(array_column($interfaces, 'name')) === []) {
         return;
     }
     state_with_lock(NETWORKS_FILE, static function () use ($cfg, $interfaces): void {

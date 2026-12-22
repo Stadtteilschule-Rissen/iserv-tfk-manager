@@ -238,5 +238,68 @@
    null
   ],
   "ambiguous": []
+ },
+ {
+  "name": "the lease API names its buckets",
+  "rows": [],
+  "static": {
+   "wan": {
+    "name": "WAN",
+    "leases": {}
+   },
+   "opt2": {
+    "name": "Gruen",
+    "leases": {}
+   },
+   "opt9": {
+    "name": "WLANBYOD",
+    "leases": {
+     "0": {
+      "hostname": "a",
+      "ip": "10.7.0.1",
+      "mac": "00:11:22:33:44:55"
+     }
+    }
+   },
+   "opt1": {
+    "name": "Peripherie",
+    "leases": []
+   }
+  },
+  "expect": [
+   "opt2",
+   "opt9",
+   "opt1"
+  ],
+  "ambiguous": []
+ },
+ {
+  "name": "the lease API wins over the interface list",
+  "rows": [
+   {
+    "identifier": "lan",
+    "description": "Alt"
+   },
+   {
+    "identifier": "opt4",
+    "description": "Alt2"
+   }
+  ],
+  "static": {
+   "lan": {
+    "name": "Gruen",
+    "leases": {}
+   },
+   "opt4": {
+    "name": "WLANBYOD",
+    "leases": {}
+   }
+  },
+  "expect": [
+   "lan",
+   "opt4",
+   null
+  ],
+  "ambiguous": []
  }
 ]

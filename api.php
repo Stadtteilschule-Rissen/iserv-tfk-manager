@@ -62,14 +62,23 @@ function api_config_payload(array $cfg): array
     ];
 }
 
-/** Read the router's interface list. Best effort: older firmware or missing rights keep the last result. */
-function api_networks_refresh(array $cfg, OpnClient $client, array $dynamicPayload = []): void
+/** Learn which interface carries which network, from the lease API and the router's interface list. */
+function api_networks_refresh(array $cfg, OpnClient $client, ?array $staticPayload = null, array $dynamicPayload = []): void
 {
     if (!networks_auto($cfg)) {
         return;
     }
     try {
-        networks_remember($cfg, $client->interfacesInfo(), $dynamicPayload);
+        $staticPayload ??= $client->staticPayload();
+        try {
+            $list = $client->interfacesInfo();
+        } catch (OpnError $e) {
+            if ($e->needsLogin) {
+                throw $e;
+            }
+            $list = []; // not offered or not permitted: the lease API alone is enough
+        }
+        networks_remember($cfg, $list, $dynamicPayload, $staticPayload);
     } catch (OpnError $e) {
         if ($e->needsLogin) {
             throw $e;
@@ -658,9 +667,9 @@ function api_dispatch(string $path, array $body, array $cfg, int $uid): array
         case 'leases/refresh': {
             $client = api_opn_client($cfg, $uid);
             $dynamicPayload = $client->dynamicPayload();
-            api_networks_refresh($cfg, $client, $dynamicPayload);
-            $vlans = tfk_vlans($cfg);
             $staticPayload = $client->staticPayload();
+            api_networks_refresh($cfg, $client, $staticPayload, $dynamicPayload);
+            $vlans = tfk_vlans($cfg);
             $snapshot = opn_parse_snapshot($staticPayload, $vlans);
             $dynamic = opn_parse_dynamic($dynamicPayload, $vlans);
             [, $pools] = api_pools_update($cfg, $vlans, $snapshot['managed'], $dynamic);

@@ -11,7 +11,10 @@ register_shutdown_function(static function () use ($netTmp): void {
 
 $cases = json_decode((string)file_get_contents(__DIR__ . '/fixtures/networks.json'), true, 512, JSON_THROW_ON_ERROR);
 foreach ($cases as $case) {
-    $interfaces = networks_name_by_leases(networks_interfaces(['rows' => $case['rows']]), ['rows' => $case['dynamic'] ?? []]);
+    $interfaces = networks_name_by_leases(
+        networks_merge(networks_interfaces(['rows' => $case['rows']]), networks_from_static($case['static'] ?? [])),
+        ['rows' => $case['dynamic'] ?? []]
+    );
     $res = networks_detect($interfaces);
     assert($res['found'] === $case['expect'], $case['name']);
     assert($res['ambiguous'] === $case['ambiguous'], $case['name']);
