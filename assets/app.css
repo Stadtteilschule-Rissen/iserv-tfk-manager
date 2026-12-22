@@ -1360,6 +1360,10 @@ select.input {
 }
 
 .conflict-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
   color: var(--warning-text);
   font-weight: 600;
   font-size: 13px;

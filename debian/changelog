@@ -10,6 +10,10 @@ iserv-tfk-manager (1.2.0) stable; urgency=medium
     Die wirkungslose Datei /etc/tfkmanager/trust.php entfällt.
   * Gleichzeitiges Speichern der Adressbereiche und Aktualisieren der Leases
     überschreibt sich nicht mehr.
+  * Konflikte bei statischen Leases lassen sich direkt beheben: Das
+    störende Lease kann aus dem Dialog heraus bearbeitet oder gelöscht werden,
+    danach geht es mit der Eingabe weiter. Beim Bearbeiten stören Konflikte
+    unveränderter Werte nicht mehr.
   * Dokumentation: Schreibzugriff auf den IServ-Gerätebestand ergänzt.
 
  -- Stadtteilschule Rissen <noreply@campus-rissen.de>  Tue, 22 Dec 2026 12:00:00 +0100

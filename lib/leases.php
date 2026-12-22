@@ -606,7 +606,23 @@ function leases_move_prepare(array $draft, string $action, array $snapshot, arra
             if ($found === null || !leases_valid_mac((string)($found['mac'] ?? ''))) {
                 return leases_move_prepare_failure('Das ausgewählte statische Lease hat sich geändert oder gehört zu einer anderen Schnittstelle.');
             }
-            if ($data['ip_conflict'] !== null || $data['name_conflict'] !== null || $data['mac_conflict'] !== null || $data['exists'] !== null) {
+            // The router finds the entry by its old MAC address, so that has to be unique.
+            $sameMac = array_filter(
+                is_array($snapshot['managed'][$network] ?? null) ? $snapshot['managed'][$network] : [],
+                static fn(mixed $row): bool => is_array($row) && leases_same_mac((string)($row['mac'] ?? ''), (string)$found['mac'])
+            );
+            if (count($sameMac) > 1) {
+                return leases_move_prepare_failure('Diese MAC-Adresse ist im Netz mehrfach reserviert. Bitte zuerst einen der Einträge löschen.');
+            }
+            // Only changed values may not clash: a conflict that is already there has to be
+            // solvable one value at a time.
+            $ipChanged = $lease['ip'] !== (string)($found['ip'] ?? '');
+            $macChanged = !leases_same_mac($lease['mac'], (string)$found['mac']);
+            $nameChanged = strtolower($lease['name']) !== strtolower(trim((string)($found['name'] ?? '')));
+            if (($ipChanged && $data['ip_conflict'] !== null)
+                || ($nameChanged && $data['name_conflict'] !== null)
+                || ($macChanged && $data['mac_conflict'] !== null)
+                || (($ipChanged || $macChanged) && $data['exists'] !== null)) {
                 return leases_move_prepare_failure('Ein anderes statisches Lease verwendet einen ausgewählten Wert.');
             }
             $old = $found;

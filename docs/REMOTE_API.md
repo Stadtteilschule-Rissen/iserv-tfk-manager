@@ -496,8 +496,8 @@ HTTP 200).
 | `batch/apply` | Stapel validieren und Probelauf starten oder einreihen | `{"selected": [ids], "dry_run": true|false}` |
 | `batch/run` | Eingereihten Stapel in Teilen ausführen | `{"max_steps"?: 1..50, "time_budget_ms"?: 2000..30000}` (siehe unten) |
 | `batch/cancel` | Laufenden Stapel zwischen Teilen abbrechen | `{}` |
-| `leases/move/review` | Umwandlung dynamisch → statisch prüfen | `{"network": 0, "name": "...", "ip": "...", "mac": "...", "update_ip": true, "update_mac": true}` |
-| `leases/move/apply` | Umwandlung anwenden | Felder wie `review` plus `"action": "add"|"update"` |
+| `leases/move/review` | Anlegen, Umwandeln oder Bearbeiten prüfen | `{"network": 0, "name": "...", "ip": "...", "mac": "...", "update_ip": true, "update_mac": true}`; zum Bearbeiten zusätzlich `"original": {"name": "...", "ip": "...", "mac": "..."}` (bisherige Werte) |
+| `leases/move/apply` | Statisches Lease anlegen, ändern oder löschen | Felder wie `review` plus `"action": "add"|"update"|"delete"`; `delete` braucht `original` |
 | `firewall/poll` | TFK-Router-Ereignisse für ein kurzes Zeitfenster abfragen | `{}` |
 | `services/list` | OPNsense-Dienste laden | `{}` |
 | `services/action` | Dienst starten/neu starten/stoppen | `{"action": "start"|"restart"|"stop", "id": "..."}` |
