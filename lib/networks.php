@@ -247,7 +247,7 @@ function networks_remember(array $cfg, array $payload, array $dynamicPayload = [
     if ($listed === [] && array_filter(array_column($interfaces, 'name')) === []) {
         return;
     }
-    state_with_lock(NETWORKS_FILE, static function () use ($cfg, $interfaces): void {
+    state_with_lock(NETWORKS_FILE, static function () use ($cfg, $interfaces, $listed): void {
         $state = networks_state($cfg);
         // A name learned from leases stays known while no lease shows it.
         $known = array_column($state['interfaces'], 'name', 'iface');
@@ -257,6 +257,16 @@ function networks_remember(array $cfg, array $payload, array $dynamicPayload = [
             }
         }
         unset($if);
+        if ($listed === []) {
+            // Without the interface list, interfaces that have no reservations are missing here.
+            $ids = array_column($interfaces, 'iface');
+            $names = array_filter(array_column($interfaces, 'name'));
+            foreach ($state['interfaces'] as $old) {
+                if (!in_array($old['iface'], $ids, true) && !in_array($old['name'], $names, true)) {
+                    $interfaces[] = $old;
+                }
+            }
+        }
         if ($state['interfaces'] != $interfaces) {
             $state['interfaces'] = $interfaces;
             state_write_json(NETWORKS_FILE, $state);
