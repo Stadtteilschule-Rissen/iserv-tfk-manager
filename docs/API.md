@@ -245,7 +245,7 @@ and stores them in the session. Response:
   the device in the IServ `hosts` inventory. IServ devices that differ from their
   reservation (matched by MAC, else uniquely by name or IP) get `verb:"iserv_update"` / `In IServ aktualisieren`
   (selected false; not combinable with a TFK update/delete of that MAC). Both run IServ's
-  `newhosts` afterwards. The remote API keeps only add/update/delete.
+  `newhosts` afterwards. The remote API offers the same choices.
 - `description` examples: `Hinzufügen pc-1 · 10.6.1.5 · AA:...`,
   `Aktualisieren alt · 10.0.0.5 · AA:... → neu · 10.0.0.6 · BB:...`, `Löschen pc-2 · ...`.
 - When there are no choices, the response still has `ok:true, choices:[]`; the frontend shows

@@ -742,14 +742,12 @@ function api_dispatch(string $path, array $body, array $cfg, int $uid): array
                 ];
                 $counts[$verb] = ($counts[$verb] ?? 0) + 1;
             }
-            if (empty($_SESSION['remote_device'])) {
-                $nextChoiceId = 0;
-                foreach ($choices as $choice) {
-                    $nextChoiceId = max($nextChoiceId, (int)$choice['id'] + 1);
-                }
-                foreach (leases_iserv_choices($compare['entries'], $existing, iserv_hosts_rows(tfk_db($cfg)), $nextChoiceId) as $c) {
-                    $choices[] = $c + ['verb_label' => $verbLabels[$c['verb']]];
-                }
+            $nextChoiceId = 0;
+            foreach ($choices as $choice) {
+                $nextChoiceId = max($nextChoiceId, (int)$choice['id'] + 1);
+            }
+            foreach (leases_iserv_choices($compare['entries'], $existing, iserv_hosts_rows(tfk_db($cfg)), $nextChoiceId) as $c) {
+                $choices[] = $c + ['verb_label' => $verbLabels[$c['verb']]];
             }
             $scope = api_batch_scope();
             $store = api_batch_store_read($scope);

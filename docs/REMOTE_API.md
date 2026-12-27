@@ -519,7 +519,8 @@ Chunk-Ausführung der Remote-API verwenden:
 1. `POST batch/prepare` mit den Inventarparametern berechnet die Auswahlmöglichkeiten und legt
    sie im persistenten Stapelspeicher des Geräts ab. Die Antwort enthält `choices` mit `id`,
    `verb`, `lease`, `old`, `blockers`, `selected`, `blocked`, `description` sowie
-   `adds`/`updates`/`deletes` (siehe [`docs/API.md`](API.md)). Ein erneutes `batch/prepare`
+   `adds`/`updates`/`deletes` (siehe [`docs/API.md`](API.md)). Neben `add`/`update`/`delete` kommen die IServ-Vorgänge
+   `iserv_add` und `iserv_update` (nicht in den Zählern); Clients blenden unbekannte `verb`-Werte aus. Ein erneutes `batch/prepare`
    verwirft einen zuvor eingereihten oder teilweise ausgeführten Stapel; wurden daraus bereits
    Vorgänge ausgeführt (Log nicht leer), wird dessen Verlauf vorher mit
    `Abgebrochen vor Vorgang X von Y (neuer Stapel vorbereitet).` abgeschlossen.

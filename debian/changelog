@@ -1,3 +1,10 @@
+iserv-tfk-manager (1.1.12) stable; urgency=medium
+
+  * Die Remote-API bietet "In IServ anlegen" und "In IServ aktualisieren" jetzt
+    auch gekoppelten Apps an. Ältere App-Versionen blenden beide aus.
+
+ -- Stadtteilschule Rissen <noreply@campus-rissen.de>  Sun, 27 Dec 2026 20:00:00 +0100
+
 iserv-tfk-manager (1.1.11) stable; urgency=medium
 
   * Neue Stapelaktion "In IServ aktualisieren": Name und IP vorhandener
