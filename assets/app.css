@@ -1854,3 +1854,5 @@ select.input {
     transition: none !important;
   }
 }
+
+.choice-row .choice-row { margin-left: 1.75rem; padding-bottom: 0; border: 0; }

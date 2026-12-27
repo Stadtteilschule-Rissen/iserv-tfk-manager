@@ -825,8 +825,9 @@ function leases_batch_choices(array $entries): array
 }
 
 /**
- * IServ choices, matched by MAC: create TFK-only devices (status "missing") that IServ does not know,
- * and update IServ devices whose name or IP differ from their TFK reservation. Never preselected.
+ * IServ choices: create TFK-only devices (status "missing") that IServ does not know, and update IServ
+ * devices that differ from their TFK reservation. A device is matched by MAC, else by the single other
+ * device sharing its name or IP (replaced network card). Never preselected.
  */
 function leases_iserv_choices(array $entries, array $existing, array $iservRows, int $nextId): array
 {
@@ -841,6 +842,17 @@ function leases_iserv_choices(array $entries, array $existing, array $iservRows,
         return $out;
     };
     $iserv = $byMac($iservRows);
+    $tfk = $byMac($existing);
+    foreach (array_diff_key($tfk, $iserv) as $mac => $rows) {
+        $name = (string)($rows[0]['name'] ?? '');
+        $ip = (string)($rows[0]['ip'] ?? '');
+        $hits = array_values(array_filter($iservRows, static fn (array $r): bool =>
+            ($name !== '' && strcasecmp($name, (string)$r['name']) === 0) || $ip === (string)$r['ip']));
+        $old = count($hits) === 1 ? leases_body_mac((string)($hits[0]['mac'] ?? '')) : '';
+        if ($old !== '' && !isset($tfk[$old])) {
+            $iserv[$mac] = [$hits[0]];
+        }
+    }
     $choices = [];
     $add = static function (string $verb, array $lease, ?array $old) use (&$choices, &$nextId): void {
         $choices[] = [
@@ -861,7 +873,7 @@ function leases_iserv_choices(array $entries, array $existing, array $iservRows,
             $add('iserv_add', $lease, null);
         }
     }
-    foreach ($byMac($existing) as $mac => $rows) {
+    foreach ($tfk as $mac => $rows) {
         if (count($rows) !== 1 || !isset($iserv[$mac])) {
             continue; // several reservations for one MAC: no single truth to copy
         }
@@ -871,7 +883,8 @@ function leases_iserv_choices(array $entries, array $existing, array $iservRows,
             $lease['name'] = (string)$old['name'];
         }
         if (strcasecmp((string)$lease['name'], (string)$old['name']) !== 0
-            || (string)($lease['ip'] ?? '') !== (string)$old['ip']) {
+            || (string)($lease['ip'] ?? '') !== (string)$old['ip']
+            || leases_body_mac((string)$old['mac']) !== $mac) {
             $add('iserv_update', $lease, $old);
         }
     }

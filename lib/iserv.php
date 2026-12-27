@@ -97,7 +97,7 @@ function iserv_host_add(PDO $db, array $lease): void
     }
 }
 
-/** Change name and IP of the IServ device with this MAC, only while it still looks like $old. */
+/** Change the IServ device that still looks like $old to the name, IP and MAC of $lease. */
 function iserv_host_update(PDO $db, array $lease, array $old): void
 {
     $norm = iserv_host_normalize_lease($lease);
@@ -106,8 +106,8 @@ function iserv_host_update(PDO $db, array $lease, array $old): void
     }
     $l = $norm['lease'];
     try {
-        $st = $db->prepare('UPDATE hosts SET name = ?, ip = ? WHERE mac = ? AND name = ? AND host(ip) = ?');
-        $st->execute([$l['name'], $l['ip'], $l['mac'], (string)($old['name'] ?? ''), (string)($old['ip'] ?? '')]);
+        $st = $db->prepare('UPDATE hosts SET name = ?, ip = ?, mac = ? WHERE mac = ? AND name = ? AND host(ip) = ?');
+        $st->execute([$l['name'], $l['ip'], $l['mac'], (string)($old['mac'] ?? ''), (string)($old['name'] ?? ''), (string)($old['ip'] ?? '')]);
     } catch (PDOException $e) {
         throw iserv_host_error($e, $l);
     }

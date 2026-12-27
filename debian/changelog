@@ -1,8 +1,9 @@
 iserv-tfk-manager (1.1.11) stable; urgency=medium
 
   * Neue Stapelaktion "In IServ aktualisieren": Name und IP vorhandener
-    IServ-Geräte (Zuordnung über die MAC) an den TFK Router angleichen.
-    Nicht vorausgewählt; die Datenbankrolle darf dafür hosts ändern.
+    IServ-Geräte an den TFK Router angleichen (Zuordnung über MAC, sonst
+    eindeutig über Name oder IP). Direkt beim Konflikt wählbar, nicht
+    vorausgewählt; die Datenbankrolle darf dafür hosts ändern.
   * Nach "In IServ anlegen" und "In IServ aktualisieren" läuft IServs
     newhosts (systemd-Path-Unit, ohne sudo).
 

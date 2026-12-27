@@ -242,8 +242,8 @@ and stores them in the session. Response:
 - `selected` defaults: adds true, updates true when `blockers` is empty, deletes false, blocked
   updates false. For rows with status `missing` (only on the OPNsense router), the browser
   response additionally offers `verb:"iserv_add"` / `In IServ anlegen` (selected false) to create
-  the device in the IServ `hosts` inventory. IServ devices whose name or IP differ from
-  the reservation with the same MAC get `verb:"iserv_update"` / `In IServ aktualisieren`
+  the device in the IServ `hosts` inventory. IServ devices that differ from their
+  reservation (matched by MAC, else uniquely by name or IP) get `verb:"iserv_update"` / `In IServ aktualisieren`
   (selected false; not combinable with a TFK update/delete of that MAC). Both run IServ's
   `newhosts` afterwards. The remote API keeps only add/update/delete.
 - `description` examples: `Hinzufügen pc-1 · 10.6.1.5 · AA:...`,

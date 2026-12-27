@@ -1192,6 +1192,11 @@ function leases_test_iserv_choices(): void
     assert($c[2]['lease']['name'] === 'drucker' && $c[2]['lease']['ip'] === '10.7.1.9');
     assert(!in_array(true, array_column($c, 'selected'), true));
 
+    // Replaced network card: same name, new MAC on the TFK.
+    $swap = leases_iserv_choices([], [['name' => 'pc', 'ip' => '10.7.1.5', 'mac' => '02:00:00:00:00:0b']],
+        [['name' => 'PC', 'ip' => '10.7.1.5', 'mac' => '02:00:00:00:00:0a']], 0);
+    assert(array_column($swap, 'verb') === ['iserv_update'] && $swap[0]['old']['mac'] === '02:00:00:00:00:0a');
+
     $ops = leases_batch_ops($c, [11]);
     assert($ops[0]['verb'] === 'iserv_update' && $ops[0]['old']['name'] === 'pc-alt');
     assert(leases_batch_validate($ops, $tfk) === null);

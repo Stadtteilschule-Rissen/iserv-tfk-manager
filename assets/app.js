@@ -1981,7 +1981,7 @@
       var blockerIds = [];
       cb.addEventListener('change', function () {
         if (batchLocked(st)) { cb.checked = !!c.selected; return; }
-        c.selected = cb.checked;
+        selectChoice(c, cb.checked);
         invalidateBatch(st);
         syncBatch();
       });
@@ -2000,7 +2000,14 @@
       });
       if (c.blockers.length) cb.setAttribute('aria-describedby', blockerIds.join(' '));
       choiceList.appendChild(row);
-      return { choice: c, cb: cb };
+      return { choice: c, cb: cb, row: row };
+    });
+    // Show the IServ direction right below the TFK update of the same device.
+    choiceRefs.forEach(function (ref) {
+      var partner = ref.choice.verb === 'iserv_update' ? partnerOf(ref.choice) : null;
+      if (!partner) return;
+      var target = choiceRefs.find(function (r) { return r.choice === partner; });
+      target.row.appendChild(ref.row);
     });
 
     var dryCb = el('input', { type: 'checkbox' });
@@ -2045,12 +2052,28 @@
     m.foot.classList.add('split');
     m.foot.append(footLeft, footRight);
 
+    // A TFK update and an IServ update of the same device are opposite directions: ticking one unticks the other.
+    function partnerOf(c) {
+      if (c.verb !== 'update' && c.verb !== 'iserv_update') return null;
+      var other = c.verb === 'update' ? 'iserv_update' : 'update';
+      var mac = leaseMac(c.verb === 'update' ? c.old : c.lease).toLowerCase();
+      return st.choices.find(function (p) {
+        return p.verb === other && leaseMac(other === 'update' ? p.old : p.lease).toLowerCase() === mac;
+      }) || null;
+    }
+
+    function selectChoice(c, sel) {
+      c.selected = sel;
+      var partner = sel ? partnerOf(c) : null;
+      if (partner) partner.selected = false;
+    }
+
     function setGroupSelection(verb, sel) {
       if (batchLocked(st)) return;
       var changed = false;
       st.choices.forEach(function (c) {
         if (c.verb === verb && c.blockers.length === 0 && !!c.selected !== sel) {
-          c.selected = sel;
+          selectChoice(c, sel);
           changed = true;
         }
       });
