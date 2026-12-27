@@ -93,21 +93,53 @@ function iserv_host_add(PDO $db, array $lease): void
         $st = $db->prepare('INSERT INTO hosts (name, ip, mac) VALUES (?, ?, ?)');
         $st->execute([$l['name'], $l['ip'], $l['mac']]);
     } catch (PDOException $e) {
-        $msg = $e->getMessage();
-        if (str_contains($msg, 'hosts_lower_name_key') || str_contains($msg, 'hosts_name_key')) {
-            throw new RuntimeException('In IServ existiert bereits ein Gerät mit Hostname „' . $l['name'] . '“.');
-        }
-        if (str_contains($msg, 'hosts_ip_key')) {
-            throw new RuntimeException('In IServ existiert bereits ein Gerät mit IP-Adresse ' . $l['ip'] . '.');
-        }
-        if (str_contains($msg, 'hosts_mac_key')) {
-            throw new RuntimeException('In IServ existiert bereits ein Gerät mit MAC-Adresse ' . $l['mac'] . '.');
-        }
-        if (str_contains($msg, 'hosts_check') || str_contains($msg, 'hosts_mac_check')) {
-            throw new RuntimeException('IServ lehnte Hostname oder MAC-Adresse als ungültig ab.');
-        }
-        throw new RuntimeException('IServ-Gerät konnte nicht angelegt werden: ' . $msg);
+        throw iserv_host_error($e, $l);
     }
+}
+
+/** Change name and IP of the IServ device with this MAC, only while it still looks like $old. */
+function iserv_host_update(PDO $db, array $lease, array $old): void
+{
+    $norm = iserv_host_normalize_lease($lease);
+    if (empty($norm['ok'])) {
+        throw new RuntimeException((string)$norm['error']);
+    }
+    $l = $norm['lease'];
+    try {
+        $st = $db->prepare('UPDATE hosts SET name = ?, ip = ? WHERE mac = ? AND name = ? AND host(ip) = ?');
+        $st->execute([$l['name'], $l['ip'], $l['mac'], (string)($old['name'] ?? ''), (string)($old['ip'] ?? '')]);
+    } catch (PDOException $e) {
+        throw iserv_host_error($e, $l);
+    }
+    if ($st->rowCount() !== 1) {
+        throw new RuntimeException('Das IServ-Gerät wurde inzwischen geändert. Erneut prüfen.');
+    }
+}
+
+/** Ask the root path unit to run IServ's newhosts (this service has NoNewPrivileges, so no sudo). */
+function iserv_request_newhosts(): void
+{
+    if (!@touch(tfk_state_dir() . '/newhosts.trigger')) {
+        error_log('tfk-manager: could not request newhosts');
+    }
+}
+
+function iserv_host_error(PDOException $e, array $l): RuntimeException
+{
+    $msg = $e->getMessage();
+    if (str_contains($msg, 'hosts_lower_name_key') || str_contains($msg, 'hosts_name_key')) {
+        return new RuntimeException('In IServ existiert bereits ein Gerät mit Hostname „' . $l['name'] . '“.');
+    }
+    if (str_contains($msg, 'hosts_ip_key')) {
+        return new RuntimeException('In IServ existiert bereits ein Gerät mit IP-Adresse ' . $l['ip'] . '.');
+    }
+    if (str_contains($msg, 'hosts_mac_key')) {
+        return new RuntimeException('In IServ existiert bereits ein Gerät mit MAC-Adresse ' . $l['mac'] . '.');
+    }
+    if (str_contains($msg, 'hosts_check') || str_contains($msg, 'hosts_mac_check')) {
+        return new RuntimeException('IServ lehnte Hostname oder MAC-Adresse als ungültig ab.');
+    }
+    return new RuntimeException('IServ-Gerät konnte nicht gespeichert werden: ' . $msg);
 }
 
 function iserv_lower_list(array $items): array

@@ -443,10 +443,15 @@ function api_batch_next_step(array $cfg, int $uid, array $vlans): array
         $ex['cursor'] = $idx + 1;
         $ex['log'][] = $line;
         $outcome = 'skipped';
-    } elseif ((string)($op['verb'] ?? '') === 'iserv_add') {
+    } elseif (in_array($op['verb'] ?? '', ['iserv_add', 'iserv_update'], true)) {
         $lease = is_array($op['lease'] ?? null) ? $op['lease'] : [];
         try {
-            iserv_host_add(tfk_db_write($cfg), $lease);
+            if ($op['verb'] === 'iserv_add') {
+                iserv_host_add(tfk_db_write($cfg), $lease);
+            } else {
+                iserv_host_update(tfk_db_write($cfg), $lease, is_array($op['old'] ?? null) ? $op['old'] : []);
+            }
+            iserv_request_newhosts();
             $line = 'OK · ' . $desc;
             $ex['outcomes'][] = ['index' => $idx, 'status' => 'ok'];
             $ex['cursor'] = $idx + 1;
@@ -718,7 +723,7 @@ function api_dispatch(string $path, array $body, array $cfg, int $uid): array
             $existing = $snapshot['managed'][$network] ?? [];
             $compare = leases_compare($incoming['rows'], $existing);
             $rawChoices = leases_batch_choices($compare['entries']);
-            $verbLabels = ['add' => 'Hinzufügen', 'update' => 'Aktualisieren', 'delete' => 'Löschen', 'iserv_add' => 'In IServ anlegen'];
+            $verbLabels = ['add' => 'Hinzufügen', 'update' => 'Aktualisieren', 'delete' => 'Löschen', 'iserv_add' => 'In IServ anlegen', 'iserv_update' => 'In IServ aktualisieren'];
             $choices = [];
             $counts = ['add' => 0, 'update' => 0, 'delete' => 0];
             foreach ($rawChoices as $c) {
@@ -742,21 +747,8 @@ function api_dispatch(string $path, array $body, array $cfg, int $uid): array
                 foreach ($choices as $choice) {
                     $nextChoiceId = max($nextChoiceId, (int)$choice['id'] + 1);
                 }
-                foreach ($compare['entries'] as $entry) {
-                    if (($entry['status'] ?? '') !== 'missing' || !is_array($entry['lease'] ?? null)) {
-                        continue;
-                    }
-                    $choices[] = [
-                        'id' => $nextChoiceId++,
-                        'verb' => 'iserv_add',
-                        'verb_label' => $verbLabels['iserv_add'],
-                        'lease' => $entry['lease'],
-                        'old' => null,
-                        'blockers' => [],
-                        'selected' => false,
-                        'blocked' => false,
-                        'description' => leases_describe('iserv_add', $entry['lease'], null),
-                    ];
+                foreach (leases_iserv_choices($compare['entries'], $existing, iserv_hosts_rows(tfk_db($cfg)), $nextChoiceId) as $c) {
+                    $choices[] = $c + ['verb_label' => $verbLabels[$c['verb']]];
                 }
             }
             $scope = api_batch_scope();

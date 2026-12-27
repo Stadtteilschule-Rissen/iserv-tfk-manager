@@ -1172,6 +1172,35 @@ function leases_test_static_edit_and_iserv_choice(): void
     assert(leases_op_description($ops[0]) === 'In IServ anlegen Tablet · 10.7.1.7 · 02:11:22:33:44:55');
 }
 
+function leases_test_iserv_choices(): void
+{
+    $tfk = [
+        ['name' => 'neu', 'ip' => '10.7.1.5', 'mac' => '02:00:00:00:00:01'],
+        ['name' => 'pc-neu', 'ip' => '10.7.1.6', 'mac' => '02:00:00:00:00:02'],
+        ['name' => 'gleich', 'ip' => '10.7.1.7', 'mac' => '02:00:00:00:00:03'],
+        ['name' => '', 'ip' => '10.7.1.9', 'mac' => '02:00:00:00:00:04'],
+    ];
+    $iserv = [
+        ['name' => 'pc-alt', 'ip' => '10.7.1.6', 'mac' => '02:00:00:00:00:02'],
+        ['name' => 'Gleich', 'ip' => '10.7.1.7', 'mac' => '02:00:00:00:00:03'],
+        ['name' => 'drucker', 'ip' => '10.7.1.8', 'mac' => '02:00:00:00:00:04'],
+    ];
+    $entries = array_map(static fn ($l) => ['status' => 'missing', 'lease' => $l], $tfk);
+    $c = leases_iserv_choices($entries, $tfk, $iserv, 10);
+    assert(array_column($c, 'verb') === ['iserv_add', 'iserv_update', 'iserv_update']);
+    assert(array_column($c, 'id') === [10, 11, 12]);
+    assert($c[2]['lease']['name'] === 'drucker' && $c[2]['lease']['ip'] === '10.7.1.9');
+    assert(!in_array(true, array_column($c, 'selected'), true));
+
+    $ops = leases_batch_ops($c, [11]);
+    assert($ops[0]['verb'] === 'iserv_update' && $ops[0]['old']['name'] === 'pc-alt');
+    assert(leases_batch_validate($ops, $tfk) === null);
+    assert(str_starts_with(leases_op_description($ops[0]), 'In IServ aktualisieren pc-alt'));
+    $both = array_merge($ops, [['verb' => 'delete', 'lease' => $tfk[1], 'old' => null]]);
+    assert(str_contains((string)leases_batch_validate($both, $tfk), 'nur eine Richtung') === false);
+    assert(str_contains((string)leases_batch_validate($both, $tfk), 'Nur eine Richtung'));
+}
+
 // ---------------------------------------------------------------------------
 // Run all
 // ---------------------------------------------------------------------------
@@ -1189,3 +1218,4 @@ leases_test_pool_usage();
 leases_test_pool_state_and_update();
 leases_test_pool_save_ranges();
 leases_test_static_edit_and_iserv_choice();
+leases_test_iserv_choices();

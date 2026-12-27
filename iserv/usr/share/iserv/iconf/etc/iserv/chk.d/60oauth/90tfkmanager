@@ -2,3 +2,8 @@
 Test "tfkmanager: start service"
   "systemctl is-enabled --quiet iserv-tfk-manager && systemctl is-active --quiet iserv-tfk-manager"
   "systemctl enable --now iserv-tfk-manager"
+
+# An upgrade does not restart the running service, so start the newhosts trigger here.
+Test "tfkmanager: watch for newhosts requests"
+  "systemctl is-active --quiet iserv-tfk-manager-newhosts.path"
+  "systemctl daemon-reload && systemctl start iserv-tfk-manager-newhosts.path"

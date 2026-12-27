@@ -1,0 +1,10 @@
+[Unit]
+Description=IServ newhosts for TFK Manager
+
+[Service]
+Type=oneshot
+# Removed first, so a change made while newhosts runs starts it once more.
+ExecStartPre=/bin/rm -f /var/lib/iserv-tfk-manager/newhosts.trigger
+# Collects the clicks of one batch into one run.
+ExecStartPre=/bin/sleep 5
+ExecStart=/usr/lib/iserv/newhosts

@@ -31,7 +31,7 @@
     same: { label: 'Unverändert', cls: 'muted' }
   };
   var STATUS_ORDER = ['added', 'conflict', 'duplicate', 'missing', 'same'];
-  var VERBS = { add: 'Hinzufügen', update: 'Aktualisieren', delete: 'Löschen', iserv_add: 'In IServ anlegen' };
+  var VERBS = { add: 'Hinzufügen', update: 'Aktualisieren', delete: 'Löschen', iserv_add: 'In IServ anlegen', iserv_update: 'In IServ aktualisieren' };
   var SERVICE_ACTIONS = { start: 'Starten', restart: 'Neu starten', stop: 'Stoppen' };
   var CONFIDENCE_LABELS = { high: 'hoch', medium: 'mittel', low: 'niedrig' };
   var FIREWALL_LIMIT = 500;
@@ -1959,7 +1959,7 @@
     var errorSlot = el('div');
     var selectArea = el('div', { class: 'select-groups' });
     var groupBtns = {};
-    var batchVerbs = ['add', 'update', 'delete', 'iserv_add'].filter(function (verb) {
+    var batchVerbs = ['add', 'update', 'delete', 'iserv_add', 'iserv_update'].filter(function (verb) {
       return st.choices.some(function (c) { return c.verb === verb; });
     });
     batchVerbs.forEach(function (verb) {
@@ -2081,7 +2081,7 @@
       confirmCb.checked = st.confirmed;
       confirmCb.disabled = locked;
       confirmWrap.hidden = st.dryRun;
-      var hasIservChoice = st.choices.some(function (c) { return c.verb === 'iserv_add'; });
+      var hasIservChoice = st.choices.some(function (c) { return c.verb.indexOf('iserv_') === 0; });
       targetLine.textContent = 'Ziel: ' + (S.config.opnsense_url || '') + (hasIservChoice ? ' / IServ' : '') + ' · ' + st.label;
 
       var selectedCount = selectedChoiceIds(st).length;

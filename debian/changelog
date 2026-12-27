@@ -1,3 +1,13 @@
+iserv-tfk-manager (1.1.11) stable; urgency=medium
+
+  * Neue Stapelaktion "In IServ aktualisieren": Name und IP vorhandener
+    IServ-Geräte (Zuordnung über die MAC) an den TFK Router angleichen.
+    Nicht vorausgewählt; die Datenbankrolle darf dafür hosts ändern.
+  * Nach "In IServ anlegen" und "In IServ aktualisieren" läuft IServs
+    newhosts (systemd-Path-Unit, ohne sudo).
+
+ -- Stadtteilschule Rissen <noreply@campus-rissen.de>  Sun, 27 Dec 2026 12:00:00 +0100
+
 iserv-tfk-manager (1.1.10) stable; urgency=medium
 
   * Inventarstatus „Nur vorhanden“ heißt jetzt eindeutig „Nur in TFK“:

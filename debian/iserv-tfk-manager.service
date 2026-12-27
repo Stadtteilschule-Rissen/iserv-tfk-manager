@@ -1,6 +1,7 @@
 [Unit]
 Description=IServ TFK Manager (https://<iserv>/tfk-manager/)
 After=network.target postgresql.service
+Wants=iserv-tfk-manager-newhosts.path
 
 [Service]
 # Static user: Postgres peer auth needs a name NSS can resolve (no nss-systemd on IServ, so no DynamicUser).

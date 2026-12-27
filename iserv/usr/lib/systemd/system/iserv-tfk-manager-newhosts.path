@@ -1,0 +1,5 @@
+[Unit]
+Description=Run newhosts after TFK Manager changed IServ devices
+
+[Path]
+PathExists=/var/lib/iserv-tfk-manager/newhosts.trigger

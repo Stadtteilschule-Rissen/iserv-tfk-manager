@@ -28,6 +28,8 @@ jobs:
           dpkg-deb -c ../iserv-tfk-manager_*_all.deb > /tmp/contents
           grep -q 'iconf/etc/tfkmanager/config.php/40config.pl' /tmp/contents
           grep -q 'share/iserv/db/z_tfkmanager.sql' /tmp/contents
+          grep -q 'systemd/system/iserv-tfk-manager-newhosts.path' /tmp/contents
+          grep -q 'systemd/system/iserv-tfk-manager-newhosts.service' /tmp/contents
           grep -q 'lib/systemd/system/iserv-tfk-manager.service' /tmp/contents
           grep -q 'iconf/etc/nginx/server-iserv.local/50tfkmanager' /tmp/contents
           grep -q 'iconf/etc/iserv/chk.d/40auth/60tfkmanager' /tmp/contents

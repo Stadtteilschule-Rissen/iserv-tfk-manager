@@ -760,8 +760,8 @@ function leases_move_review(array $draft, array $snapshot, array $vlans): array
 
 function leases_describe(string $verb, array $lease, ?array $old): string
 {
-    if ($verb === 'update' && $old !== null) {
-        return 'Aktualisieren ' . leases_label($old) . ' · ' . (string)($old['ip'] ?? '') . ' · ' . (string)($old['mac'] ?? '')
+    if (($verb === 'update' || $verb === 'iserv_update') && $old !== null) {
+        return ($verb === 'update' ? 'Aktualisieren ' : 'In IServ aktualisieren ') . leases_label($old) . ' · ' . (string)($old['ip'] ?? '') . ' · ' . (string)($old['mac'] ?? '')
             . ' → ' . leases_label($lease) . ' · ' . (string)($lease['ip'] ?? '') . ' · ' . (string)($lease['mac'] ?? '');
     }
     if ($verb === 'delete') {
@@ -824,6 +824,60 @@ function leases_batch_choices(array $entries): array
     return $choices;
 }
 
+/**
+ * IServ choices, matched by MAC: create TFK-only devices (status "missing") that IServ does not know,
+ * and update IServ devices whose name or IP differ from their TFK reservation. Never preselected.
+ */
+function leases_iserv_choices(array $entries, array $existing, array $iservRows, int $nextId): array
+{
+    $byMac = static function (array $rows): array {
+        $out = [];
+        foreach ($rows as $row) {
+            $mac = leases_body_mac((string)($row['mac'] ?? ''));
+            if ($mac !== '') {
+                $out[$mac][] = $row;
+            }
+        }
+        return $out;
+    };
+    $iserv = $byMac($iservRows);
+    $choices = [];
+    $add = static function (string $verb, array $lease, ?array $old) use (&$choices, &$nextId): void {
+        $choices[] = [
+            'id' => $nextId++,
+            'verb' => $verb,
+            'lease' => $lease,
+            'old' => $old,
+            'blockers' => [],
+            'selected' => false,
+            'blocked' => false,
+            'description' => leases_describe($verb, $lease, $old),
+        ];
+    };
+    foreach ($entries as $entry) {
+        $lease = $entry['lease'] ?? null;
+        if (($entry['status'] ?? '') === 'missing' && is_array($lease)
+            && !isset($iserv[leases_body_mac((string)($lease['mac'] ?? ''))])) {
+            $add('iserv_add', $lease, null);
+        }
+    }
+    foreach ($byMac($existing) as $mac => $rows) {
+        if (count($rows) !== 1 || !isset($iserv[$mac])) {
+            continue; // several reservations for one MAC: no single truth to copy
+        }
+        $old = $iserv[$mac][0];
+        $lease = $rows[0];
+        if ((string)($lease['name'] ?? '') === '') {
+            $lease['name'] = (string)$old['name'];
+        }
+        if (strcasecmp((string)$lease['name'], (string)$old['name']) !== 0
+            || (string)($lease['ip'] ?? '') !== (string)$old['ip']) {
+            $add('iserv_update', $lease, $old);
+        }
+    }
+    return $choices;
+}
+
 function leases_batch_ops(array $choices, array $selectedIds): array
 {
     $chosen = [];
@@ -839,8 +893,9 @@ function leases_batch_ops(array $choices, array $selectedIds): array
 
     $ops = [];
     foreach ($chosen as $choice) {
-        if ((string)($choice['verb'] ?? '') === 'iserv_add' && is_array($choice['lease'] ?? null)) {
-            $ops[] = ['verb' => 'iserv_add', 'lease' => $choice['lease'], 'old' => null];
+        $verb = (string)($choice['verb'] ?? '');
+        if (($verb === 'iserv_add' || $verb === 'iserv_update') && is_array($choice['lease'] ?? null)) {
+            $ops[] = ['verb' => $verb, 'lease' => $choice['lease'], 'old' => $choice['old'] ?? null];
         }
     }
     $deleted = [];
@@ -883,7 +938,7 @@ function leases_op_description(array $op): string
 {
     $verb = (string)($op['verb'] ?? '');
     $lease = is_array($op['lease'] ?? null) ? $op['lease'] : ['name' => '', 'ip' => '', 'mac' => ''];
-    $old = $verb === 'update' && is_array($op['old'] ?? null) ? $op['old'] : null;
+    $old = is_array($op['old'] ?? null) ? $op['old'] : null;
     return leases_describe($verb, $lease, $old);
 }
 
@@ -992,7 +1047,7 @@ function leases_reservations_check(array $state, array $op): ?string
     $rows = is_array($state['rows'] ?? null) ? $state['rows'] : [];
     $keys = is_array($state['keys'] ?? null) ? $state['keys'] : [];
     $verb = (string)($op['verb'] ?? '');
-    if ($verb === 'iserv_add') {
+    if ($verb === 'iserv_add' || $verb === 'iserv_update') {
         return null;
     }
     $lease = is_array($op['lease'] ?? null) ? $op['lease'] : ['name' => '', 'ip' => '', 'mac' => ''];
@@ -1031,7 +1086,7 @@ function leases_reservations_record(array $state, array $op): array
         'keys' => is_array($state['keys'] ?? null) ? $state['keys'] : [],
     ];
     $verb = (string)($op['verb'] ?? '');
-    if ($verb === 'iserv_add') {
+    if ($verb === 'iserv_add' || $verb === 'iserv_update') {
         return $state;
     }
     $lease = is_array($op['lease'] ?? null) ? $op['lease'] : ['name' => '', 'ip' => '', 'mac' => ''];
@@ -1056,6 +1111,20 @@ function leases_reservations_record(array $state, array $op): array
 
 function leases_batch_validate(array $ops, array $currentRows): ?string
 {
+    // Updating IServ from a reservation that the same batch changes or removes would copy stale data.
+    $iservMacs = [];
+    foreach ($ops as $op) {
+        if (($op['verb'] ?? '') === 'iserv_update') {
+            $iservMacs[leases_body_mac((string)$op['lease']['mac'])] = true;
+        }
+    }
+    foreach ($ops as $op) {
+        $verb = (string)($op['verb'] ?? '');
+        $row = $verb === 'update' ? ($op['old'] ?? null) : ($verb === 'delete' ? ($op['lease'] ?? null) : null);
+        if (is_array($row) && isset($iservMacs[leases_body_mac((string)($row['mac'] ?? ''))])) {
+            return leases_label($row) . ': TFK und IServ nicht im selben Stapel ändern. Nur eine Richtung auswählen.';
+        }
+    }
     $state = leases_reservations_state($currentRows);
     foreach ($ops as $op) {
         if (!is_array($op)) {

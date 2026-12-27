@@ -47,10 +47,12 @@ zusätzlich über eine Remote-API als Remote-Ausführer nutzen.
 - Anmeldung per IServ-OAuth als vertrauenswürdiger Client `tfkmanager` (im IServ eingeloggt =
   keine zusätzliche Abfrage). Client-Datei: `/var/lib/iserv/auth/clients/tfkmanager.json`,
   Zugangsdaten: `/var/lib/iserv/auth/credentials/tfkmanager.php`.
-- Nutzt die IServ-Datenbank nur lesend per Peer-Authentifizierung über den Socket als
+- Nutzt die IServ-Datenbank per Peer-Authentifizierung über den Socket als
   Systembenutzer `tfkmanager` und nur mit Spaltenrechten:
   `idm_user`, `idm_group`, `idm_role`, `idm_user_group`, `idm_user_role` für die
   Berechtigungsprüfung, `hosts` für den Gerätebestand.
+  Schreiben darf er nur in `hosts` (anlegen, ändern) über die Stapelaktionen „In IServ anlegen“
+  und „In IServ aktualisieren“. Danach startet `iserv-tfk-manager-newhosts.path` IServs `newhosts`.
 - Konfiguration und Geheimnisse kommen über systemd-Credentials: OAuth-Client (`oauth`),
   `/etc/tfkmanager/trust.php` (`trust`) und `/etc/tfkmanager/secret.key` (`secret`).
 - `/var/lib/iserv-tfk-manager` (Modus 0700, `StateDirectory=iserv-tfk-manager`) enthält
